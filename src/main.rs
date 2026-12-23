@@ -1,0 +1,511 @@
+//! rcontrol: a small Control Panel in the style of classic Windows NT, for Raspberry Pi 1.
+
+mod display;
+mod draw;
+mod helper;
+mod icons;
+mod network;
+mod panel;
+mod settings;
+mod sound;
+mod ui;
+mod x;
+
+use draw::*;
+use icons::Icon;
+use panel::{label, Act, Applet, Job, CANCEL, OK};
+use settings::tr;
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use ui::{Form, Id, Key, Kind, Widget};
+use x::{Res, X};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::*;
+use x11rb::protocol::Event;
+
+const HELP: &str = "\
+rcontrol - Control Panel bergaya Windows NT klasik / classic Windows NT style Control Panel
+
+Usage: rcontrol [display | network | sound]
+       rcontrol --restore    apply this user's saved settings (run at login)
+       rcontrol --help | --version";
+
+/// How often live windows look for news.
+const TICK: Duration = Duration::from_secs(3);
+const PASSWORD: Id = 1;
+
+/// A window with its form, and what the X server currently shows of it.
+struct Pane {
+    win: Window,
+    form: Form,
+    canvas: Canvas,
+    shown: Option<Canvas>,
+}
+
+impl Pane {
+    fn present(&mut self, x: &X, f: &mut Fonts) -> Res<()> {
+        self.form.draw(&mut self.canvas, f);
+        let c = &self.canvas;
+        let mut r = Rect::new(0, 0, c.w, c.h);
+        if let Some(old) = &self.shown {
+            // Send only the rows that changed.
+            let w = c.w as usize;
+            let differs = |(a, b): (&[u32], &[u32])| a != b;
+            let rows = || c.px.chunks(w).zip(old.px.chunks(w));
+            let Some(first) = rows().position(differs) else { return Ok(()) };
+            let last = rows().rposition(differs).unwrap_or(first);
+            r = Rect::new(0, first as i32, c.w, (last - first + 1) as i32);
+        }
+        x.put(self.win, c, r)?;
+        match &mut self.shown {
+            Some(old) => old.px.copy_from_slice(&c.px),
+            None => self.shown = Some(c.clone()),
+        }
+        Ok(())
+    }
+}
+
+/// The dialog on top of the main window.
+enum Modal {
+    /// Close the main window afterwards when true.
+    Message(bool),
+    Confirm(Job),
+    Password(Job),
+}
+
+struct App {
+    x: X,
+    f: Fonts,
+    applet: Box<dyn Applet>,
+    main: Pane,
+    modal: Option<(Pane, Modal)>,
+    running: Option<(Child, Job)>,
+    /// Windows opened from the icons.
+    children: Vec<(&'static str, Child)>,
+    /// Unshifted and shifted keysym of every keycode.
+    keys: Vec<[Keysym; 2]>,
+    first_key: Keycode,
+    quit: bool,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let name = match args.first().map(String::as_str) {
+        Some("--help" | "-h") => return println!("{HELP}"),
+        Some("--version" | "-V") => return println!("rcontrol {}", env!("CARGO_PKG_VERSION")),
+        Some("--helper") => std::process::exit(helper::main(&args[1..])),
+        Some("--restore") => {
+            if let Err(e) = restore() {
+                eprintln!("rcontrol: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        n => n,
+    };
+    let Some(applet) = panel::open(name).filter(|_| args.len() < 2) else {
+        eprintln!("rcontrol: unknown argument: {}\n\n{HELP}", args.join(" "));
+        std::process::exit(2);
+    };
+    if let Err(e) = App::new(applet).and_then(|mut a| a.run()) {
+        eprintln!("rcontrol: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn restore() -> Res<()> {
+    let s = settings::Saved::load();
+    sound::restore(&s);
+    if let Some(b) = s.blank {
+        let x = X::open()?;
+        x.set_blank_timeout(b)?;
+        // Wait until the server has handled it before the connection closes.
+        x.blank_timeout()?;
+    }
+    Ok(())
+}
+
+impl App {
+    fn new(mut applet: Box<dyn Applet>) -> Res<Self> {
+        let f = Fonts::load()?;
+        let x = X::open()?;
+        let form = applet.form(&x)?;
+        let (w, h) = applet.size();
+        let win = x.window(w, h, applet.title(), &applet.icon().property(), None)?;
+        let main = Pane { win, form, canvas: Canvas::new(w, h), shown: None };
+        let mut a = App {
+            x,
+            f,
+            applet,
+            main,
+            modal: None,
+            running: None,
+            children: Vec::new(),
+            keys: Vec::new(),
+            first_key: 0,
+            quit: false,
+        };
+        a.load_keys()?;
+        Ok(a)
+    }
+
+    fn load_keys(&mut self) -> Res<()> {
+        let s = self.x.conn.setup();
+        let (min, max) = (s.min_keycode, s.max_keycode);
+        let m = self.x.conn.get_keyboard_mapping(min, max - min + 1)?.reply()?;
+        let per = m.keysyms_per_keycode.max(1) as usize;
+        self.first_key = min;
+        self.keys = m.keysyms.chunks(per).map(|c| [c[0], c.get(1).copied().unwrap_or(0)]).collect();
+        Ok(())
+    }
+
+    fn translate(&self, e: &KeyPressEvent) -> Option<Key> {
+        let [plain, shifted] = *self.keys.get(e.detail.checked_sub(self.first_key)? as usize)?;
+        let has = |m: ModMask| u16::from(e.state) & u16::from(m) != 0;
+        let shift = has(ModMask::SHIFT);
+        Some(match plain {
+            0xff08 => Key::Backspace,
+            0xffff => Key::Delete,
+            0xff51 => Key::Left,
+            0xff52 => Key::Up,
+            0xff53 => Key::Right,
+            0xff54 => Key::Down,
+            0xff50 => Key::Home,
+            0xff57 => Key::End,
+            0xff09 | 0xfe20 if shift => Key::BackTab,
+            0xff09 => Key::Tab,
+            0xff0d | 0xff8d => Key::Enter,
+            0xff1b => Key::Escape,
+            _ if has(ModMask::CONTROL) || has(ModMask::M1) => return None,
+            // Numeric keypad: digits and the decimal point need Num Lock or Shift.
+            0xff80..=0xffbf => {
+                let sym = if has(ModMask::M2) != shift { shifted } else { plain };
+                match sym {
+                    0xffaa..=0xffb9 => Key::Char((sym - 0xff80) as u8 as char),
+                    0xff95 => Key::Home,
+                    0xff96 => Key::Left,
+                    0xff97 => Key::Up,
+                    0xff98 => Key::Right,
+                    0xff99 => Key::Down,
+                    0xff9c => Key::End,
+                    0xff9f => Key::Delete,
+                    _ => return None,
+                }
+            }
+            _ => {
+                let letter = (0x61..=0x7a).contains(&plain);
+                let upper = shift != (letter && has(ModMask::LOCK));
+                let sym = match (upper, shifted) {
+                    (true, 0) if letter => plain - 32,
+                    (true, s) if s != 0 => s,
+                    _ => plain,
+                };
+                Key::Char(char::from_u32(sym).filter(|c| (' '..='~').contains(c))?)
+            }
+        })
+    }
+
+    fn run(&mut self) -> Res<()> {
+        let mut next = None;
+        let mut tick = Instant::now() + TICK;
+        while !self.quit {
+            // Drain everything first so that bursts of changes cost one redraw, and keep only the
+            // last of a row of pointer moves.
+            let mut moved = None;
+            while let Some(ev) = match next.take() {
+                Some(ev) => Some(ev),
+                None => self.x.conn.poll_for_event()?,
+            } {
+                if let Event::MotionNotify(e) = ev {
+                    moved = Some(e);
+                    continue;
+                }
+                if let Some(e) = moved.take() {
+                    self.motion(e)?;
+                }
+                self.event(ev)?;
+            }
+            if let Some(e) = moved {
+                self.motion(e)?;
+            }
+            self.reap()?;
+            if self.applet.live() && Instant::now() >= tick {
+                tick = Instant::now() + TICK;
+                if self.running.is_none() {
+                    self.applet.tick(&mut self.main.form);
+                }
+            }
+            self.main.form.busy = self.running.is_some();
+            self.main.present(&self.x, &mut self.f)?;
+            if let Some((p, _)) = &mut self.modal {
+                p.present(&self.x, &mut self.f)?;
+            }
+            self.x.conn.flush()?;
+            // Waiting for replies above may have queued events that poll() cannot see.
+            next = self.x.conn.poll_for_event()?;
+            if next.is_none() && !self.quit {
+                let ms = if self.running.is_some() {
+                    100
+                } else if self.applet.live() {
+                    tick.saturating_duration_since(Instant::now()).as_millis() as i32 + 1
+                } else {
+                    -1
+                };
+                self.wait(ms)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn wait(&self, ms: i32) -> Res<()> {
+        let mut p = libc::pollfd { fd: self.x.conn.stream().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one valid pollfd is passed.
+        if unsafe { libc::poll(&mut p, 1, ms) } < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn event(&mut self, ev: Event) -> Res<()> {
+        match ev {
+            Event::Expose(e) if e.count == 0 => {
+                for p in std::iter::once(&mut self.main).chain(self.modal.as_mut().map(|m| &mut m.0)) {
+                    if p.win == e.window {
+                        p.shown = None;
+                    }
+                }
+            }
+            Event::MappingNotify(e) if e.request != Mapping::POINTER => self.load_keys()?,
+            Event::ClientMessage(e) if e.data.as_data32()[0] == self.x.a.WM_DELETE_WINDOW => {
+                // The main window waits for its dialog and for a running change.
+                if self.is_top(e.window) && self.running.is_none() {
+                    self.act(ui::Event::Cancel)?;
+                }
+            }
+            Event::ButtonPress(e) if self.is_top(e.event) => {
+                let ev = self.top().press(e.event_x as i32, e.event_y as i32, e.detail, e.time);
+                self.maybe(ev)?;
+            }
+            Event::ButtonRelease(e) if e.detail == 1 => {
+                let ev = self.top().release();
+                self.maybe(ev)?;
+            }
+            Event::KeyPress(e) => {
+                if let Some(k) = self.translate(&e) {
+                    let ev = self.top().key(k);
+                    self.maybe(ev)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn motion(&mut self, e: MotionNotifyEvent) -> Res<()> {
+        if !self.is_top(e.event) {
+            return Ok(());
+        }
+        let ev = self.top().motion(e.event_x as i32, e.event_y as i32);
+        self.maybe(ev)
+    }
+
+    /// The form that gets the input.
+    fn top(&mut self) -> &mut Form {
+        self.modal.as_mut().map_or(&mut self.main.form, |m| &mut m.0.form)
+    }
+
+    fn is_top(&self, win: Window) -> bool {
+        win == self.modal.as_ref().map_or(self.main.win, |m| m.0.win)
+    }
+
+    fn maybe(&mut self, ev: Option<ui::Event>) -> Res<()> {
+        ev.map_or(Ok(()), |ev| self.act(ev))
+    }
+
+    fn act(&mut self, ev: ui::Event) -> Res<()> {
+        if self.modal.is_some() {
+            return match ev {
+                ui::Event::Change(_) => Ok(()),
+                ev => self.answer(ev == ui::Event::Click(OK)),
+            };
+        }
+        match self.applet.event(&self.x, &mut self.main.form, ev)? {
+            Act::None => Ok(()),
+            Act::Close => {
+                self.quit = true;
+                Ok(())
+            }
+            Act::Open(name) => self.open(name),
+            Act::Error(e) => self.message(Icon::Warning, &e, false),
+            Act::Root(job) => self.start(job),
+        }
+    }
+
+    /// Open a window of its own, or raise the one that is already there.
+    fn open(&mut self, name: &'static str) -> Res<()> {
+        self.children.retain_mut(|c| matches!(c.1.try_wait(), Ok(None)));
+        if let Some((_, c)) = self.children.iter().find(|c| c.0 == name) {
+            return self.x.activate(c.id());
+        }
+        match std::env::current_exe().and_then(|exe| Command::new(exe).arg(name).stdin(Stdio::null()).spawn()) {
+            Ok(c) => {
+                self.children.push((name, c));
+                Ok(())
+            }
+            Err(e) => self.message(Icon::Warning, &e.to_string(), false),
+        }
+    }
+
+    /// Continue after a dialog was answered.
+    fn answer(&mut self, ok: bool) -> Res<()> {
+        let Some((pane, modal)) = self.modal.take() else { return Ok(()) };
+        self.x.conn.destroy_window(pane.win)?;
+        match modal {
+            Modal::Message(close) => self.quit = close,
+            Modal::Confirm(job) if ok => return self.ask_password(job),
+            Modal::Password(job) if ok => {
+                let password = pane.form.text(PASSWORD).to_string();
+                return self.launch(job, Some(&password));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, job: Job) -> Res<()> {
+        match &job.confirm {
+            Some(q) => {
+                let q = q.clone();
+                self.dialog(Icon::Warning, &q, tr("Konfirmasi", "Confirm"), Modal::Confirm(job))
+            }
+            None => self.ask_password(job),
+        }
+    }
+
+    fn ask_password(&mut self, job: Job) -> Res<()> {
+        // SAFETY: plain libc call.
+        if unsafe { libc::geteuid() } == 0 {
+            return self.launch(job, None);
+        }
+        let text = tr(
+            "Perubahan ini memerlukan hak administrator.\nMasukkan kata sandi Anda (sudo):",
+            "This change needs administrator rights.\nEnter your password (sudo):",
+        );
+        self.dialog(Icon::Key, text, tr("Kata sandi", "Password"), Modal::Password(job))
+    }
+
+    fn message(&mut self, icon: Icon, text: &str, close: bool) -> Res<()> {
+        let title = self.applet.title();
+        self.dialog(icon, text, title, Modal::Message(close))
+    }
+
+    fn dialog(&mut self, icon: Icon, text: &str, title: &str, modal: Modal) -> Res<()> {
+        let lines = self.wrap(text, 330);
+        let text_w = lines.iter().map(|l| self.f.width(l, false)).max().unwrap_or(0);
+        let w = (text_w + 76).max(250);
+        let text_h = (lines.len() as i32 * (LINE_H + 1)).max(32);
+        let mut v = vec![
+            Widget::new(ui::NONE, (12, 14, 32, 32), "", Kind::Picture(icon)),
+            label((56, 16, w - 60, text_h), &lines.join("\n")),
+        ];
+        let mut y = 16 + text_h + 10;
+        if let Modal::Password(_) = modal {
+            let edit = Kind::Edit { cur: 0, all: false, secret: true };
+            v.push(Widget::new(PASSWORD, (56, y - 4, w - 72, 22), "", edit));
+            y += 28;
+        }
+        let two = !matches!(modal, Modal::Message(_));
+        let x0 = if two { w / 2 - 79 } else { w / 2 - 38 };
+        v.push(Widget::new(OK, (x0, y, 76, 24), "OK", Kind::Button));
+        if two {
+            v.push(Widget::new(CANCEL, (x0 + 82, y, 76, 24), tr("Batal", "Cancel"), Kind::Button));
+        }
+        let h = y + 34;
+        let win = self.x.window(w, h, title, &icon.property(), Some(self.main.win))?;
+        let pane = Pane { win, form: Form::new(v, OK), canvas: Canvas::new(w, h), shown: None };
+        self.modal = Some((pane, modal));
+        Ok(())
+    }
+
+    /// Break long lines, such as error messages of other programs.
+    fn wrap(&mut self, text: &str, max: i32) -> Vec<String> {
+        let mut out = Vec::new();
+        for l in text.lines() {
+            let mut cur = String::new();
+            for w in l.split(' ') {
+                let longer = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
+                if cur.is_empty() || self.f.width(&longer, false) <= max {
+                    cur = longer;
+                } else {
+                    out.push(std::mem::replace(&mut cur, w.to_string()));
+                }
+            }
+            out.push(self.f.fit(&cur, false, max));
+        }
+        out.truncate(12);
+        out
+    }
+
+    /// Run the helper as root, with the password on standard input so that it shows up nowhere.
+    fn launch(&mut self, job: Job, password: Option<&str>) -> Res<()> {
+        let exe = std::env::current_exe()?;
+        let mut c = match password {
+            Some(_) => {
+                let mut c = Command::new("sudo");
+                // -k ignores an earlier login, so the password is always checked.
+                c.args(["-k", "-S", "-p", "", "--"]).arg(exe);
+                c
+            }
+            None => Command::new(exe),
+        };
+        c.arg("--helper").args(&job.args).env("LC_ALL", "C");
+        match c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
+            Ok(mut child) => {
+                if let (Some(p), Some(mut pipe)) = (password, child.stdin.take()) {
+                    // Fails only when sudo already gave up, which reap() reports.
+                    let _ = pipe.write_all(format!("{p}\n").as_bytes());
+                }
+                self.running = Some((child, job));
+                Ok(())
+            }
+            Err(e) => self.message(Icon::Warning, &format!("sudo: {e}"), false),
+        }
+    }
+
+    /// Report a finished helper.
+    fn reap(&mut self) -> Res<()> {
+        let Some((child, _)) = &mut self.running else { return Ok(()) };
+        let Some(status) = child.try_wait()? else { return Ok(()) };
+        let Some((mut child, job)) = self.running.take() else { return Ok(()) };
+        self.main.form.busy = false;
+        if status.success() {
+            self.applet.applied(&mut self.main.form);
+            if job.done.is_empty() {
+                self.quit = job.close;
+                return Ok(());
+            }
+            return self.message(Icon::Info, &job.done, job.close);
+        }
+        let mut err = String::new();
+        if let Some(e) = child.stderr.take() {
+            // The network tools may leave a daemon that keeps the pipe open, so do not wait for its end.
+            let mut buf = [0; 2048];
+            let n = e.take(2048).read(&mut buf).unwrap_or(0);
+            err = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+        }
+        let head = if status.code() == Some(helper::FAILED) {
+            tr("Perubahan gagal diterapkan.", "The change could not be applied.")
+        } else {
+            tr(
+                "Kata sandi salah, atau akun ini tidak boleh memakai sudo.",
+                "Wrong password, or this account may not use sudo.",
+            )
+        };
+        self.message(Icon::Warning, &format!("{head}\n\n{err}"), false)
+    }
+}

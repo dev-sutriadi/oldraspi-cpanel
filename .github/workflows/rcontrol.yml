@@ -1,0 +1,69 @@
+name: rcontrol
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create, e.g. v0.1.0-beta.1"
+        required: true
+permissions:
+  contents: read
+env:
+  TARGET: arm-unknown-linux-musleabihf
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add "$TARGET"
+      - run: sudo apt-get update && sudo apt-get install -y qemu-user-static binutils-arm-linux-gnueabihf
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release --target "$TARGET"
+      - name: Verify ARMv6 and run in QEMU
+        run: |
+          bin=target/$TARGET/release/rcontrol
+          arm-linux-gnueabihf-readelf -A "$bin" | tee attrs
+          grep -Eq 'Tag_CPU_arch: v6(KZ|K)?$' attrs
+          grep -q 'Tag_FP_arch: VFPv2' attrs
+          qemu-arm-static -cpu arm1176 "$bin" --version
+          mkdir dist
+          cp "$bin" dist/rcontrol-armv6-musl
+          cp packaging/rcontrol.desktop dist/
+          cd dist && sha256sum rcontrol-armv6-musl rcontrol.desktop > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with: { name: rcontrol-armv6-musl, path: dist }
+  # main publishes "nightly"; a manual run publishes the given version tag.
+  release:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || 'nightly' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: rcontrol-armv6-musl, path: dist }
+      - run: |
+          if [ "$TAG" = nightly ]; then gh release delete nightly --yes --cleanup-tag || true; fi
+          url="https://github.com/$GH_REPO/releases/download/$TAG"
+          cat > notes.md <<EOF
+          Control Panel bergaya Windows NT klasik untuk Raspberry Pi 1 (ARMv6, Alpine armhf, X11 + IceWM).
+          Dibuat dari commit $GITHUB_SHA. Diuji di CI dan QEMU, **belum** berarti teruji di Pi 1 fisik.
+
+          \`\`\`sh
+          cd /tmp
+          wget $url/rcontrol-armv6-musl $url/rcontrol.desktop $url/SHA256SUMS
+          sha256sum -c SHA256SUMS
+          sudo install -m755 rcontrol-armv6-musl /usr/local/bin/rcontrol
+          sudo install -Dm644 rcontrol.desktop /usr/local/share/applications/rcontrol.desktop
+          rcontrol
+          \`\`\`
+          EOF
+          gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" --title "rcontrol $TAG" \
+            --notes-file notes.md --generate-notes
