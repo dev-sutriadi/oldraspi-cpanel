@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Control Panel
+Comment=Mengatur layar, jaringan, dan suara
+Comment[en]=Display, network and sound settings
+Exec=rcontrol
+Icon=preferences-system
+Terminal=false
+Categories=Settings;System;

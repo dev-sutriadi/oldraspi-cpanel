@@ -1,0 +1,341 @@
+//! Changes that need root. The window runs `sudo rcontrol --helper ...`, so only this file runs with
+//! root rights. It accepts nothing but the few checked requests below.
+
+use crate::settings::{read_or_empty, set_block, write_file};
+use std::io::{Read, Seek};
+use std::net::Ipv4Addr;
+use std::os::fd::FromRawFd;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Exit status of a request that failed after sudo accepted the password.
+pub const FAILED: i32 = 3;
+pub const INTERFACES: &str = "/etc/network/interfaces";
+const BOOT: &str = "/boot";
+
+/// Screen modes of the Pi firmware (hdmi_group=2), common monitor sizes only.
+pub const MODES: [(u16, u16, u8); 10] = [
+    (640, 480, 4),
+    (800, 600, 9),
+    (1024, 768, 16),
+    (1280, 720, 85),
+    (1280, 1024, 35),
+    (1366, 768, 81),
+    (1440, 900, 47),
+    (1600, 900, 83),
+    (1680, 1050, 58),
+    (1920, 1080, 82),
+];
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Net {
+    Dhcp,
+    Static { addr: Ipv4Addr, mask: Ipv4Addr, gateway: Option<Ipv4Addr>, dns: Vec<Ipv4Addr> },
+}
+
+pub fn mask_ok(m: Ipv4Addr) -> bool {
+    let b = u32::from(m);
+    b != 0 && b.leading_ones() + b.trailing_zeros() == 32
+}
+
+impl Net {
+    /// Check that the numbers make sense together.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let Net::Static { addr, mask, gateway, .. } = self else { return Ok(()) };
+        if !mask_ok(*mask) {
+            return Err("subnet mask");
+        }
+        let (a, m) = (u32::from(*addr), u32::from(*mask));
+        let host = a & !m;
+        let edge = m.count_ones() < 31 && (host == 0 || host == !m);
+        if addr.is_unspecified() || addr.is_loopback() || addr.is_multicast() || addr.is_broadcast() || edge {
+            return Err("IP address");
+        }
+        match gateway {
+            Some(g) if u32::from(*g) & m != a & m || g == addr => Err("gateway"),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn args(&self) -> Vec<String> {
+        match self {
+            Net::Dhcp => vec!["dhcp".into()],
+            Net::Static { addr, mask, gateway, dns } => {
+                let gw = gateway.map_or("-".into(), |g| g.to_string());
+                let mut v = vec!["static".into(), addr.to_string(), mask.to_string(), gw];
+                v.extend(dns.iter().map(|d| d.to_string()));
+                v
+            }
+        }
+    }
+
+    fn parse(a: &[String]) -> Option<Net> {
+        match a {
+            [k] if k == "dhcp" => Some(Net::Dhcp),
+            [k, addr, mask, gw, dns @ ..] if k == "static" && dns.len() <= 2 => Some(Net::Static {
+                addr: addr.parse().ok()?,
+                mask: mask.parse().ok()?,
+                gateway: if gw == "-" { None } else { Some(gw.parse().ok()?) },
+                dns: dns.iter().map(|d| d.parse().ok()).collect::<Option<_>>()?,
+            }),
+            _ => None,
+        }
+    }
+
+    fn stanza(&self, iface: &str) -> String {
+        match self {
+            Net::Dhcp => format!("iface {iface} inet dhcp\n"),
+            Net::Static { addr, mask, gateway, .. } => {
+                let mut s = format!("iface {iface} inet static\n\taddress {addr}\n\tnetmask {mask}\n");
+                if let Some(g) = gateway {
+                    s += &format!("\tgateway {g}\n");
+                }
+                s
+            }
+        }
+    }
+}
+
+pub fn iface_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() < 16
+        && s != "lo"
+        && !s.starts_with(['-', '.'])
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+fn words(l: &str) -> Vec<&str> {
+    l.split_whitespace().collect()
+}
+
+/// The stanza of an interface in /etc/network/interfaces, if it has one we understand.
+pub fn read_net(text: &str, iface: &str) -> Option<Net> {
+    let mut lines = text.lines().map(words).skip_while(|w| !is_inet(w, iface));
+    let head = lines.next()?;
+    let opt = |keys: &[&str]| {
+        let body = lines.clone().take_while(|w| !starts_stanza(w));
+        body.filter(|w| w.len() > 1 && keys.contains(&w[0])).map(|w| w[1].to_string()).next()
+    };
+    if head.get(3) != Some(&"static") {
+        return Some(Net::Dhcp);
+    }
+    let addr = opt(&["address"])?;
+    let (addr, bits) = addr.split_once('/').map_or((&addr[..], None), |(a, b)| (a, b.parse::<u32>().ok()));
+    let mask = match bits {
+        Some(b @ 1..=32) => Ipv4Addr::from(u32::MAX << (32 - b)),
+        _ => opt(&["netmask"])?.parse().ok()?,
+    };
+    let gateway = opt(&["gateway"]).and_then(|g| g.parse().ok());
+    Some(Net::Static { addr: addr.parse().ok()?, mask, gateway, dns: Vec::new() })
+}
+
+fn is_inet(w: &[&str], iface: &str) -> bool {
+    w.len() >= 2 && w[0] == "iface" && w[1] == iface && w.get(2).is_none_or(|f| *f == "inet")
+}
+
+fn starts_stanza(w: &[&str]) -> bool {
+    w.first().is_some_and(|k| {
+        ["iface", "auto", "mapping", "source", "source-directory", "template"].contains(k) || k.starts_with("allow-")
+    })
+}
+
+/// Options that belong to the address settings and are replaced with them.
+const OWNED: [&str; 6] = ["address", "netmask", "gateway", "broadcast", "network", "dns-nameservers"];
+
+/// Replace the IPv4 stanza of `iface`; everything else in the file stays as it is.
+fn edit_interfaces(text: &str, iface: &str, net: &Net) -> String {
+    let (mut out, mut inside, mut done, mut auto) = (String::new(), false, false, false);
+    for l in text.lines() {
+        let w = words(l);
+        auto |= w.first() == Some(&"auto") && w[1..].contains(&iface);
+        if starts_stanza(&w) {
+            inside = is_inet(&w, iface);
+            if inside {
+                if !done {
+                    out += &net.stanza(iface);
+                }
+                done = true;
+                continue;
+            }
+        }
+        if !(inside && w.first().is_some_and(|k| OWNED.contains(k))) {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    if !auto && !done {
+        out += &format!("\nauto {iface}\n");
+    }
+    if !done {
+        out += &net.stanza(iface);
+    }
+    out
+}
+
+/// Run a system tool and return its messages when it fails.
+fn run(cmd: &str, arg: &str) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("{cmd}: {e}");
+    // Messages go to a file in memory: ifup leaves a DHCP client running that would hold a pipe open.
+    // SAFETY: the name is a valid C string, and the new descriptor is owned by nobody else.
+    let mut log = unsafe {
+        let fd = libc::memfd_create(c"log".as_ptr(), libc::MFD_CLOEXEC);
+        if fd < 0 {
+            return Err(err(std::io::Error::last_os_error()));
+        }
+        std::fs::File::from_raw_fd(fd)
+    };
+    let status = Command::new(cmd)
+        .arg(arg)
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log.try_clone().map_err(err)?)
+        .status()
+        .map_err(err)?;
+    if status.success() {
+        return Ok(());
+    }
+    let mut text = Vec::new();
+    log.rewind().and_then(|()| log.read_to_end(&mut text)).map_err(err)?;
+    let text = String::from_utf8_lossy(&text).trim().to_string();
+    Err(if text.is_empty() { format!("{cmd}: {status}") } else { text })
+}
+
+fn set_net(iface: &str, net: &Net) -> Result<(), String> {
+    let path = Path::new(INTERFACES);
+    let err = |e: std::io::Error| format!("{INTERFACES}: {e}");
+    let old = std::fs::read_to_string(path).map_err(err)?;
+    let new = edit_interfaces(&old, iface, net);
+    // Keep the first version for people who want their own file back.
+    let backup = Path::new("/etc/network/interfaces.sebelum-rcontrol");
+    if !backup.exists() {
+        write_file(backup, &old).map_err(|e| format!("{}: {e}", backup.display()))?;
+    }
+    // The old settings must still be in place while the interface goes down. It may be down already.
+    let _ = run("ifdown", iface);
+    let result = write_file(path, &new).map_err(err).and_then(|()| run("ifup", iface));
+    if let Err(e) = result {
+        let _ = run("ifdown", iface);
+        write_file(path, &old).map_err(err)?;
+        let _ = run("ifup", iface);
+        return Err(e);
+    }
+    if let Net::Static { dns, .. } = net {
+        if !dns.is_empty() {
+            let text: String = dns.iter().map(|d| format!("nameserver {d}\n")).collect();
+            write_file(Path::new("/etc/resolv.conf"), &text).map_err(|e| format!("/etc/resolv.conf: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The boot file for our settings, or None when this is not a Raspberry Pi image.
+pub fn boot_file() -> Option<PathBuf> {
+    let main = Path::new(BOOT).join("config.txt");
+    let text = std::fs::read_to_string(&main).ok()?;
+    let includes = text.lines().map(words).any(|w| w == ["include", "usercfg.txt"]);
+    Some(if includes { Path::new(BOOT).join("usercfg.txt") } else { main })
+}
+
+fn set_boot(name: &str, body: &str) -> Result<(), String> {
+    let path = boot_file().ok_or("/boot/config.txt not found")?;
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let old = read_or_empty(&path).map_err(err)?;
+    write_file(&path, &set_block(&old, name, body)).map_err(err)
+}
+
+fn dispatch(a: &[String]) -> Result<(), String> {
+    let s: Vec<&str> = a.iter().map(String::as_str).collect();
+    match s[..] {
+        ["net", iface, ..] if iface_ok(iface) => {
+            let net = Net::parse(&a[2..]).ok_or("bad network settings")?;
+            net.check().map_err(|e| format!("invalid {e}"))?;
+            set_net(iface, &net)
+        }
+        ["display", "auto"] => set_boot("display", ""),
+        ["display", mode] => {
+            let m = MODES.iter().find(|m| m.2.to_string() == mode).ok_or("unknown screen mode")?;
+            // [all] ends any model-specific section above the block.
+            set_boot("display", &format!("[all]\n# {}x{}\nhdmi_force_hotplug=1\nhdmi_group=2\nhdmi_mode={}", m.0, m.1, m.2))
+        }
+        ["audio", "on"] => set_boot("audio", "[all]\ndtparam=audio=on"),
+        _ => Err("bad request".into()),
+    }
+}
+
+pub fn main(args: &[String]) -> i32 {
+    // SAFETY: plain libc call.
+    if unsafe { libc::geteuid() } != 0 {
+        eprintln!("rcontrol: --helper needs root");
+        return FAILED;
+    }
+    match dispatch(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            FAILED
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixed(gw: Option<&str>) -> Net {
+        Net::Static {
+            addr: "192.168.1.20".parse().unwrap(),
+            mask: "255.255.255.0".parse().unwrap(),
+            gateway: gw.map(|g| g.parse().unwrap()),
+            dns: vec!["1.1.1.1".parse().unwrap()],
+        }
+    }
+
+    const FILE: &str = "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n\thostname pi1\n\n# usb\niface usb0 inet dhcp\n";
+
+    #[test]
+    fn only_the_chosen_interface_changes() {
+        let a = edit_interfaces(FILE, "eth0", &fixed(Some("192.168.1.1")));
+        assert_eq!(
+            a,
+            "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet static\n\taddress 192.168.1.20\n\tnetmask 255.255.255.0\n\tgateway 192.168.1.1\n\thostname pi1\n\n# usb\niface usb0 inet dhcp\n"
+        );
+        // And back again.
+        assert_eq!(edit_interfaces(&a, "eth0", &Net::Dhcp), FILE);
+    }
+
+    #[test]
+    fn a_new_interface_is_added() {
+        let a = edit_interfaces("auto lo\niface lo inet loopback\n", "eth0", &Net::Dhcp);
+        assert!(a.ends_with("\nauto eth0\niface eth0 inet dhcp\n"));
+    }
+
+    #[test]
+    fn stanzas_are_read_back() {
+        let a = edit_interfaces(FILE, "eth0", &fixed(None));
+        let Some(Net::Static { addr, gateway: None, .. }) = read_net(&a, "eth0") else { panic!() };
+        assert_eq!(addr.to_string(), "192.168.1.20");
+        assert_eq!(read_net(&a, "usb0"), Some(Net::Dhcp));
+        assert_eq!(read_net(&a, "eth1"), None);
+        let cidr = "iface eth0 inet static\n address 10.0.0.2/8\n gateway 10.0.0.1\n";
+        assert!(matches!(read_net(cidr, "eth0"), Some(Net::Static { mask, .. }) if mask.to_string() == "255.0.0.0"));
+    }
+
+    #[test]
+    fn requests_are_checked() {
+        assert!(fixed(Some("192.168.1.1")).check().is_ok());
+        assert_eq!(fixed(Some("10.0.0.1")).check(), Err("gateway"));
+        assert_eq!(fixed(Some("192.168.1.20")).check(), Err("gateway"));
+        let n = |a: &str, m: &str| Net::parse(&["static", a, m, "-"].map(String::from)).map(|n| n.check());
+        assert_eq!(n("192.168.1.0", "255.255.255.0"), Some(Err("IP address")));
+        assert_eq!(n("192.168.1.255", "255.255.255.0"), Some(Err("IP address")));
+        assert_eq!(n("192.168.1.2", "255.0.255.0"), Some(Err("subnet mask")));
+        assert_eq!(n("192.168.1.2\nup sh", "255.255.255.0"), None);
+        let net = fixed(Some("192.168.1.1"));
+        assert_eq!(Net::parse(&net.args()), Some(net));
+        for bad in ["", "lo", "-a", "eth0;x", "eth0 x", "../x", "averyveryverylongname"] {
+            assert!(!iface_ok(bad), "{bad}");
+        }
+        assert!(iface_ok("eth0") && iface_ok("enx00e04c"));
+    }
+}
