@@ -4,7 +4,7 @@ use crate::icons::Icon;
 use crate::settings::tr;
 use crate::ui::{Event, Form, Id, Kind, Widget};
 use crate::x::{Res, X};
-use crate::{datetime, display, input, network, sound, system, users};
+use crate::{datetime, display, input, network, printer, sound, system, users};
 
 pub const OK: Id = 250;
 pub const CANCEL: Id = 251;
@@ -55,6 +55,7 @@ pub fn open(name: Option<&str>) -> Option<Box<dyn Applet>> {
         Some("display") => Box::<display::Display>::default(),
         Some("network") => Box::<network::Network>::default(),
         Some("sound") => Box::<sound::Sound>::default(),
+        Some("printer") => Box::<printer::Printer>::default(),
         Some("users") => Box::<users::Users>::default(),
         Some("datetime") => Box::<datetime::DateTime>::default(),
         Some("input") => Box::<input::Input>::default(),
@@ -82,11 +83,12 @@ struct Panel;
 const ICONS: Id = 1;
 const STATUS: Id = 2;
 
-fn items() -> [(&'static str, Icon, &'static str, &'static str); 7] {
+fn items() -> [(&'static str, Icon, &'static str, &'static str); 8] {
     [
         ("display", Icon::Display, tr("Layar", "Display"), tr("Mengatur latar, resolusi, dan matinya layar", "Background, resolution and screen blanking")),
         ("network", Icon::Network, tr("Jaringan", "Network"), tr("Melihat dan mengatur alamat IP", "View and change IP addresses")),
         ("sound", Icon::Sound, tr("Suara", "Sound"), tr("Mengatur volume dan keluaran suara", "Volume and sound output")),
+        ("printer", Icon::Printer, "Printer", tr("Memasang printer dan mencetak halaman uji", "Set up a printer and print a test page")),
         ("users", Icon::Users, tr("Pengguna", "Users"), tr("Akun, kata sandi, dan masuk otomatis", "Accounts, passwords and automatic login")),
         ("datetime", Icon::Clock, tr("Waktu", "Date/Time"), tr("Tanggal, jam, dan zona waktu", "Date, time and time zone")),
         ("input", Icon::Keyboard, tr("Mouse/Keyboard", "Mouse/Keyboard"), tr("Tata letak papan ketik dan kecepatan", "Keyboard layout and speed")),
@@ -112,7 +114,7 @@ impl Applet for Panel {
         Ok(Form::new(
             vec![
                 Widget::new(ICONS, (2, 2, 396, 174), "", Kind::Icons { items: icons, sel: None }),
-                Widget::new(STATUS, (2, 178, 396, 20), tr("7 objek", "7 objects"), Kind::Status),
+                Widget::new(STATUS, (2, 178, 396, 20), tr("8 objek", "8 objects"), Kind::Status),
             ],
             0,
         ))
@@ -121,7 +123,7 @@ impl Applet for Panel {
     fn event(&mut self, _x: &X, f: &mut Form, ev: Event) -> Res<Act> {
         let all = items();
         let at = all.get(f.selected(ICONS));
-        f.set_text(STATUS, at.map_or(tr("7 objek", "7 objects"), |i| i.3));
+        f.set_text(STATUS, at.map_or(tr("8 objek", "8 objects"), |i| i.3));
         Ok(match (ev, at) {
             (Event::Click(ICONS), Some(i)) => Act::Open(i.0),
             (Event::Cancel, _) => Act::Close,

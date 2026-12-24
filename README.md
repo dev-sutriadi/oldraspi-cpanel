@@ -17,6 +17,7 @@ Nama programnya `rcontrol`.
 | Layar | Warna latar, waktu layar mati, resolusi | Hanya resolusi |
 | Jaringan | Status adaptor, DHCP atau alamat IP tetap, DNS | Ya |
 | Suara | Perangkat keluaran, volume, bisu, nada uji, menyalakan suara bawaan Pi | Hanya menyalakan suara bawaan |
+| Printer | Pasang printer Wi-Fi/LAN atau USB, halaman uji, printer bawaan, antrean | Pasang dan hapus |
 | Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
 | Waktu | Zona waktu, sinkronisasi otomatis (chrony), atau atur jam sendiri | Ya |
 | Mouse/Keyboard | Tata letak, pengulangan tombol, kecepatan mouse, tangan kiri | Tidak |
@@ -40,12 +41,19 @@ Programnya keluar 0 hanya bila setelan sudah diterapkan, lalu menulis `/etc/rcon
 
 ```sh
 rcontrol                              # jendela ikon
-rcontrol display | network | sound | users | datetime | input | system   # satu bagian
+rcontrol display | network | sound | printer | users | datetime | input | system   # satu bagian
 rcontrol --restore                    # terapkan lagi setelan tersimpan, dijalankan saat login
 ```
 
 Semua bisa dipakai dengan keyboard: Tab, panah, Spasi, Enter, dan Esc. Bahasanya Indonesia, atau Inggris bila
 `LANG` diawali `en`.
+
+### Printer
+
+Tombol **Cari dan pasang** di bagian Printer memasang CUPS dan driver Epson ESC/P-R saat pertama dipakai, mencari
+printer lewat USB lalu jaringan, dan menjadikannya printer bawaan dengan kertas A4. Printer merek lain dipasang tanpa
+driver bila mendukung IPP Everywhere. Driver Epson perlu paket `epson-inkjet-printer-escpr` dari apkrepo; yang dari
+Alpine 3.25 menghasilkan halaman kosong dengan CUPS 2.4.21.
 
 Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, `tzdata`, `setxkbmap`, `xset`, dan `sudo-rs` (atau `sudo`).
 `chrony` diperlukan untuk sinkronisasi jam. Paketnya ada di [apkrepo](https://github.com/dev-sutriadi/apkrepo).

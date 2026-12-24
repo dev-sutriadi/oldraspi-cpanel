@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Ruztpi Control Panel
-Comment=Mengatur layar, jaringan, suara, pengguna, waktu, dan sistem
-Comment[en]=Display, network, sound, user, time and system settings
+Comment=Mengatur layar, jaringan, suara, printer, pengguna, waktu, dan sistem
+Comment[en]=Display, network, sound, printer, user, time and system settings
 Exec=rcontrol
 Icon=ruztpi-cpanel
 Terminal=false

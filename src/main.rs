@@ -8,6 +8,7 @@ mod icons;
 mod input;
 mod network;
 mod panel;
+mod printer;
 mod ruztpi;
 mod settings;
 mod sound;
@@ -34,7 +35,7 @@ use x11rb::protocol::Event;
 const HELP: &str = "\
 rcontrol - Control Panel bergaya Windows NT klasik / classic Windows NT style Control Panel
 
-Usage: rcontrol [display | network | sound | users | datetime | input | system]
+Usage: rcontrol [display | network | sound | printer | users | datetime | input | system]
        rcontrol welcome [USER]   first start: name, password, time zone (run as root)
        rcontrol --restore    apply this user's saved settings (run at login)
        rcontrol --help | --version";
