@@ -88,7 +88,7 @@ impl Applet for Panel {
     }
 
     fn title(&self) -> &'static str {
-        "Control Panel"
+        "Ruztpi Control Panel"
     }
 
     fn size(&self) -> (i32, i32) {

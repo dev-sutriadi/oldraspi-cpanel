@@ -6,6 +6,7 @@ mod helper;
 mod icons;
 mod network;
 mod panel;
+mod ruztpi;
 mod settings;
 mod sound;
 mod ui;

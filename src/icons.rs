@@ -13,9 +13,9 @@ pub enum Icon {
     Warning,
 }
 
-const TEAL: u32 = 0x008080;
+const TEAL: u32 = 0x8c1842;
 const YELLOW: u32 = 0xffff00;
-const NAVY: u32 = 0x000080;
+const NAVY: u32 = 0x296931;
 
 impl Icon {
     pub fn draw(self, c: &mut Canvas, x: i32, y: i32) {
@@ -104,6 +104,9 @@ impl Icon {
 
     /// The icon as a _NET_WM_ICON property.
     pub fn property(self) -> Vec<u32> {
+        if self == Icon::Panel {
+            return crate::ruztpi::net_wm_icon();
+        }
         // A colour that no icon uses marks the transparent pixels.
         const CLEAR: u32 = 0xff00ff;
         let mut c = Canvas::new(32, 32);
@@ -154,7 +157,8 @@ mod tests {
                     assert!(square.contains(x, y) || c.px[(y * 48 + x) as usize] == FACE, "{i:?} {x},{y}");
                 }
             }
-            assert_eq!(i.property().len(), 2 + 32 * 32);
+            let small = if i == Panel { 2 + 16 * 16 } else { 0 };
+            assert_eq!(i.property().len(), small + 2 + 32 * 32);
         }
     }
 }
