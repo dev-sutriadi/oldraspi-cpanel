@@ -1,15 +1,20 @@
 //! rcontrol: a small Control Panel in the style of classic Windows NT, for Raspberry Pi 1.
 
+mod datetime;
 mod display;
 mod draw;
 mod helper;
 mod icons;
+mod input;
 mod network;
 mod panel;
 mod ruztpi;
 mod settings;
 mod sound;
+mod system;
 mod ui;
+mod users;
+mod welcome;
 mod x;
 
 use draw::*;
@@ -29,7 +34,8 @@ use x11rb::protocol::Event;
 const HELP: &str = "\
 rcontrol - Control Panel bergaya Windows NT klasik / classic Windows NT style Control Panel
 
-Usage: rcontrol [display | network | sound]
+Usage: rcontrol [display | network | sound | users | datetime | input | system]
+       rcontrol welcome [USER]   first start: name, password, time zone (run as root)
        rcontrol --restore    apply this user's saved settings (run at login)
        rcontrol --help | --version";
 
@@ -104,6 +110,13 @@ fn main() {
             }
             return;
         }
+        Some("welcome") => {
+            if let Err(e) = welcome::run(args.get(1).map_or("pi", String::as_str)) {
+                eprintln!("rcontrol: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
         n => n,
     };
     let Some(applet) = panel::open(name).filter(|_| args.len() < 2) else {
@@ -123,6 +136,12 @@ fn restore() -> Res<()> {
         let x = X::open()?;
         x.set_blank_timeout(b)?;
         // Wait until the server has handled it before the connection closes.
+        x.blank_timeout()?;
+    }
+    input::restore(&s);
+    if let Some(c) = s.background {
+        let x = X::open()?;
+        x.set_background(c)?;
         x.blank_timeout()?;
     }
     Ok(())
@@ -150,6 +169,16 @@ impl App {
         };
         a.load_keys()?;
         Ok(a)
+    }
+
+    /// For the first start: centred, with the keyboard, and without a window manager.
+    fn take_screen(&mut self) -> Res<()> {
+        let (w, h) = self.applet.size();
+        self.x.focus_center(self.main.win, w, h)
+    }
+
+    fn finished(&self) -> bool {
+        self.quit
     }
 
     fn load_keys(&mut self) -> Res<()> {
@@ -343,6 +372,7 @@ impl App {
             }
             Act::Open(name) => self.open(name),
             Act::Error(e) => self.message(Icon::Warning, &e, false),
+            Act::Info(e) => self.message(Icon::Info, &e, false),
             Act::Root(job) => self.start(job),
         }
     }
@@ -467,14 +497,19 @@ impl App {
         c.arg("--helper").args(&job.args).env("LC_ALL", "C");
         match c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
             Ok(mut child) => {
-                if let (Some(p), Some(mut pipe)) = (password, child.stdin.take()) {
+                if let Some(mut pipe) = child.stdin.take() {
+                    // sudo reads exactly one line and leaves the rest to the helper.
+                    let lines: String = [password, job.secret.as_deref()].iter().flatten().map(|l| format!("{l}\n")).collect();
                     // Fails only when sudo already gave up, which reap() reports.
-                    let _ = pipe.write_all(format!("{p}\n").as_bytes());
+                    let _ = pipe.write_all(lines.as_bytes());
                 }
                 self.running = Some((child, job));
                 Ok(())
             }
-            Err(e) => self.message(Icon::Warning, &format!("sudo: {e}"), false),
+            Err(e) => {
+                let who = if password.is_some() { "sudo" } else { "rcontrol" };
+                self.message(Icon::Warning, &format!("{who}: {e}"), false)
+            }
         }
     }
 

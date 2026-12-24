@@ -1,6 +1,6 @@
 [package]
 name = "rcontrol"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Control Panel ringan bergaya Windows NT klasik untuk Raspberry Pi 1 (X11, render CPU)"
 license = "MIT"
@@ -10,7 +10,7 @@ publish = false
 ab_glyph = "0.2"
 libc = "0.2"
 memmap2 = "0.9"
-x11rb = { version = "0.13", default-features = false, features = ["dpms"] }
+x11rb = { version = "0.13", default-features = false, features = ["dpms", "xinput"] }
 
 [profile.release]
 opt-level = "s"

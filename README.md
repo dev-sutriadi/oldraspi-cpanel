@@ -1,10 +1,12 @@
 # Ruztpi Control Panel (`rcontrol`)
 
 Control Panel ringan bergaya Windows NT klasik untuk **Raspberry Pi 1** (ARMv6, 256–512 MB RAM) dengan
-Alpine Linux 3.25 armhf, X11, dan IceWM. Ditulis dalam Rust dan digambar oleh CPU, tanpa GTK atau Qt.
+Alpine Linux 3.25 armhf dan X11. Ditulis dalam Rust dan digambar oleh CPU, tanpa GTK atau Qt.
 Nama programnya `rcontrol`.
 
 ![Control Panel dengan jendela Jaringan, Layar, dan Suara](docs/tampilan.png)
+
+![Layar sambutan saat pertama menyala](docs/sambutan.png)
 
 **Status:** pratinjau. Sudah diuji di Alpine 3.25 x86_64 dan di emulator ARM1176, **belum** di Raspberry Pi asli.
 
@@ -15,22 +17,41 @@ Nama programnya `rcontrol`.
 | Layar | Warna latar, waktu layar mati, resolusi | Hanya resolusi |
 | Jaringan | Status adaptor, DHCP atau alamat IP tetap, DNS | Ya |
 | Suara | Perangkat keluaran, volume, bisu, nada uji, menyalakan suara bawaan Pi | Hanya menyalakan suara bawaan |
+| Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
+| Waktu | Zona waktu, sinkronisasi otomatis (chrony), atau atur jam sendiri | Ya |
+| Mouse/Keyboard | Tata letak, pengulangan tombol, kecepatan mouse, tangan kiri | Tidak |
+| Sistem | Info komputer, versi, memori, penyimpanan, nama komputer, SSH | Ya |
 
-Berikutnya: Tanggal dan waktu, Mouse dan keyboard, Program (apk), dan Sistem.
+Administrator terakhir tidak bisa dihapus atau dicabut haknya. Akun sendiri dan akun yang masuk otomatis tidak bisa
+dihapus. Nama komputer baru berlaku setelah mulai ulang.
+
+## Layar sambutan
+
+`rcontrol welcome [AKUN]` (dijalankan sebagai root, akun bawaan `pi`) menanyakan nama, kata sandi, zona waktu, dan
+tata letak papan ketik. Tidak perlu window manager, jadi image bisa menjalankannya sebelum ada yang masuk:
+
+```sh
+xinit /usr/bin/rcontrol welcome -- -nolisten tcp vt1
+```
+
+Programnya keluar 0 hanya bila setelan sudah diterapkan, lalu menulis `/etc/rcontrol/welcome-done`.
 
 ## Memakai
 
 ```sh
 rcontrol                              # jendela ikon
-rcontrol display | network | sound    # langsung ke satu bagian
+rcontrol display | network | sound | users | datetime | input | system   # satu bagian
 rcontrol --restore                    # terapkan lagi setelan tersimpan, dijalankan saat login
 ```
 
 Semua bisa dipakai dengan keyboard: Tab, panah, Spasi, Enter, dan Esc. Bahasanya Indonesia, atau Inggris bila
 `LANG` diawali `en`.
 
-Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, dan `sudo-rs` (atau `sudo`). Semuanya sudah ada di image
-[raspi-lite](https://github.com/sutriadi/raspi-lite).
+Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, `tzdata`, `setxkbmap`, `xset`, dan `sudo-rs` (atau `sudo`).
+`chrony` diperlukan untuk sinkronisasi jam. Paketnya ada di [apkrepo](https://github.com/dev-sutriadi/apkrepo).
+
+`rcontrol --restore` menerapkan lagi setelan tersimpan. Di IceWM baris itu ditambahkan sendiri ke
+`~/.icewm/startup`; `rdesk --wm` menjalankannya sejak versi 0.6.0.
 
 ## Berkas yang diubah
 
@@ -38,11 +59,16 @@ Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, dan `sudo-rs` (atau `sud
 |---|---|
 | `~/.icewm/prefoverride` | Baris `DesktopBackgroundColor` |
 | `~/.icewm/startup` | Baris `rcontrol --restore &` |
-| `~/.config/rcontrol/settings.conf` | Waktu layar mati dan volume |
+| `~/.config/rcontrol/settings.conf` | Waktu layar mati, latar, volume, papan ketik, dan mouse |
 | `~/.asoundrc` | Blok `rcontrol sound`: perangkat suara utama |
 | `/etc/network/interfaces` | Bagian IPv4 adaptor yang dipilih. Versi pertama disimpan di `interfaces.sebelum-rcontrol` |
 | `/etc/resolv.conf` | Server DNS, bila alamat IP ditentukan sendiri |
 | `/boot/usercfg.txt` | Blok `rcontrol display` dan `rcontrol audio` |
+| `/etc/passwd`, `/etc/group`, `/etc/shadow` | Akun, lewat `adduser`, `deluser`, `addgroup`, `delgroup`, `chpasswd` |
+| `/usr/local/bin/autologin` | Akun yang masuk otomatis |
+| `/etc/localtime`, `/etc/timezone` | Zona waktu |
+| `/etc/hostname`, `/etc/hosts` | Nama komputer |
+| `/etc/X11/xorg.conf.d/30-rcontrol-keyboard.conf` | Tata letak papan ketik, dari layar sambutan |
 
 Bila setelan jaringan baru gagal diterapkan, berkas lama dikembalikan.
 
@@ -69,5 +95,5 @@ Hasilnya biner statis ARMv6 sekitar 830 KB, tanpa perlu kompilator C tambahan.
 ## Kaitan dengan repo lain
 
 Repo ini memuat kode, tes, dan rilis aplikasinya. Resep paket ada di
-[apkrepo](https://github.com/dev-sutriadi/apkrepo), image di [raspi-lite](https://github.com/sutriadi/raspi-lite), dan
+[apkrepo](https://github.com/dev-sutriadi/apkrepo), image di [ruztpi-os](https://github.com/sutriadi/ruztpi-os), dan
 arsitektur serta daftar aplikasi di [oldraspi-desktop](https://github.com/dev-sutriadi/oldraspi-desktop).

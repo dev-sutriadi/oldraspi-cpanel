@@ -4,6 +4,7 @@ use crate::draw::{Canvas, Rect, FACE};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::properties::{WmSizeHints, WmSizeHintsSpecification};
 use x11rb::protocol::dpms::ConnectionExt as _;
+use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -88,10 +89,11 @@ impl X {
             py as i16,
             w as u16,
             h as u16,
-            0,
+            // Keeps a dialog apart from its window where no window manager draws a frame.
+            u16::from(parent.is_some()),
             WindowClass::INPUT_OUTPUT,
             x11rb::COPY_FROM_PARENT,
-            &CreateWindowAux::new().background_pixel(self.pixel(FACE)).event_mask(
+            &CreateWindowAux::new().background_pixel(self.pixel(FACE)).border_pixel(self.pixel(0)).event_mask(
                 EventMask::EXPOSURE
                     | EventMask::KEY_PRESS
                     | EventMask::BUTTON_PRESS
@@ -205,4 +207,67 @@ impl X {
         }
         Ok(())
     }
+
+    /// Put a window in the middle and give it the keyboard, for screens without a window manager.
+    pub fn focus_center(&self, win: Window, w: i32, h: i32) -> Res<()> {
+        let s = self.screen_size()?;
+        let at = ConfigureWindowAux::new().x(((s.0 - w) / 2).max(0)).y(((s.1 - h) / 2).max(0));
+        self.conn.configure_window(win, &at)?;
+        // The window must be shown before it can take the focus.
+        self.conn.get_input_focus()?.reply()?;
+        self.conn.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME)?;
+        Ok(())
+    }
+
+    /// Devices driven by libinput, with their speed from -1 to 1.
+    fn pointers(&self) -> Res<Vec<(u16, f32)>> {
+        self.conn.xinput_xi_query_version(2, 2)?.reply()?;
+        let prop = self.atom("libinput Accel Speed")?;
+        let mut out = Vec::new();
+        for d in self.conn.xinput_xi_query_device(0u16)?.reply()?.infos {
+            if d.type_ != xinput::DeviceType::SLAVE_POINTER {
+                continue;
+            }
+            let r = self.conn.xinput_xi_get_property(d.deviceid, false, prop, AtomEnum::ANY.into(), 0, 1)?.reply()?;
+            if let Some(&v) = r.items.as_data32().and_then(|v| v.first()) {
+                out.push((d.deviceid, f32::from_bits(v)));
+            }
+        }
+        Ok(out)
+    }
+
+    fn atom(&self, name: &str) -> Res<Atom> {
+        Ok(self.conn.intern_atom(false, name.as_bytes())?.reply()?.atom)
+    }
+
+    /// Pointer speed from 0 to 100, or None when no device lets us change it.
+    pub fn pointer_speed(&self) -> Option<i32> {
+        let v = self.pointers().ok()?.first()?.1;
+        Some(((v + 1.0) * 50.0).round().clamp(0.0, 100.0) as i32)
+    }
+
+    pub fn set_pointer_speed(&self, percent: i32) -> Res<()> {
+        let v = (percent as f32 / 50.0 - 1.0).clamp(-1.0, 1.0);
+        let (prop, float) = (self.atom("libinput Accel Speed")?, self.atom("FLOAT")?);
+        for (id, _) in self.pointers()? {
+            let data = xinput::XIChangePropertyAux::Data32(vec![v.to_bits()]);
+            self.conn.xinput_xi_change_property(id, PropMode::REPLACE, prop, float, 1, &data)?;
+        }
+        Ok(())
+    }
+
+    pub fn left_handed(&self) -> Res<bool> {
+        Ok(self.conn.get_pointer_mapping()?.reply()?.map.first() == Some(&3))
+    }
+
+    /// Swap the outer mouse buttons for the left hand.
+    pub fn set_left_handed(&self, left: bool) -> Res<()> {
+        let mut map = self.conn.get_pointer_mapping()?.reply()?.map;
+        if map.len() >= 3 {
+            (map[0], map[2]) = if left { (3, 1) } else { (1, 3) };
+            self.conn.set_pointer_mapping(&map)?.reply()?;
+        }
+        Ok(())
+    }
+
 }

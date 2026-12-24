@@ -4,7 +4,7 @@ use crate::icons::Icon;
 use crate::settings::tr;
 use crate::ui::{Event, Form, Id, Kind, Widget};
 use crate::x::{Res, X};
-use crate::{display, network, sound};
+use crate::{datetime, display, input, network, sound, system, users};
 
 pub const OK: Id = 250;
 pub const CANCEL: Id = 251;
@@ -13,6 +13,8 @@ pub const APPLY: Id = 252;
 /// A change that needs root, run through `rcontrol --helper`.
 pub struct Job {
     pub args: Vec<String>,
+    /// Secret for the helper's standard input, never on the command line.
+    pub secret: Option<String>,
     /// Question asked before the password, for changes that can go wrong.
     pub confirm: Option<String>,
     /// Shown when it worked; nothing is shown when empty.
@@ -26,6 +28,8 @@ pub enum Act {
     /// Open another window of this program.
     Open(&'static str),
     Error(String),
+    /// Good news to show in a message box.
+    Info(String),
     Root(Job),
 }
 
@@ -51,6 +55,10 @@ pub fn open(name: Option<&str>) -> Option<Box<dyn Applet>> {
         Some("display") => Box::<display::Display>::default(),
         Some("network") => Box::<network::Network>::default(),
         Some("sound") => Box::<sound::Sound>::default(),
+        Some("users") => Box::<users::Users>::default(),
+        Some("datetime") => Box::<datetime::DateTime>::default(),
+        Some("input") => Box::<input::Input>::default(),
+        Some("system") => Box::<system::System>::default(),
         Some(_) => return None,
     })
 }
@@ -74,11 +82,15 @@ struct Panel;
 const ICONS: Id = 1;
 const STATUS: Id = 2;
 
-fn items() -> [(&'static str, Icon, &'static str, &'static str); 3] {
+fn items() -> [(&'static str, Icon, &'static str, &'static str); 7] {
     [
         ("display", Icon::Display, tr("Layar", "Display"), tr("Mengatur latar, resolusi, dan matinya layar", "Background, resolution and screen blanking")),
         ("network", Icon::Network, tr("Jaringan", "Network"), tr("Melihat dan mengatur alamat IP", "View and change IP addresses")),
         ("sound", Icon::Sound, tr("Suara", "Sound"), tr("Mengatur volume dan keluaran suara", "Volume and sound output")),
+        ("users", Icon::Users, tr("Pengguna", "Users"), tr("Akun, kata sandi, dan masuk otomatis", "Accounts, passwords and automatic login")),
+        ("datetime", Icon::Clock, tr("Waktu", "Date/Time"), tr("Tanggal, jam, dan zona waktu", "Date, time and time zone")),
+        ("input", Icon::Keyboard, tr("Mouse/Keyboard", "Mouse/Keyboard"), tr("Tata letak papan ketik dan kecepatan", "Keyboard layout and speed")),
+        ("system", Icon::System, tr("Sistem", "System"), tr("Nama komputer, memori, dan SSH", "Computer name, memory and SSH")),
     ]
 }
 
@@ -100,7 +112,7 @@ impl Applet for Panel {
         Ok(Form::new(
             vec![
                 Widget::new(ICONS, (2, 2, 396, 174), "", Kind::Icons { items: icons, sel: None }),
-                Widget::new(STATUS, (2, 178, 396, 20), tr("3 objek", "3 objects"), Kind::Status),
+                Widget::new(STATUS, (2, 178, 396, 20), tr("7 objek", "7 objects"), Kind::Status),
             ],
             0,
         ))
@@ -109,7 +121,7 @@ impl Applet for Panel {
     fn event(&mut self, _x: &X, f: &mut Form, ev: Event) -> Res<Act> {
         let all = items();
         let at = all.get(f.selected(ICONS));
-        f.set_text(STATUS, at.map_or(tr("3 objek", "3 objects"), |i| i.3));
+        f.set_text(STATUS, at.map_or(tr("7 objek", "7 objects"), |i| i.3));
         Ok(match (ev, at) {
             (Event::Click(ICONS), Some(i)) => Act::Open(i.0),
             (Event::Cancel, _) => Act::Close,
