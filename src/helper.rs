@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod admin;
+pub mod printer;
 pub use admin::{autologin_user, host_ok, people, ssh_service, user_name_ok, zone_ok, Person, AUTOLOGIN, ZONES};
 
 /// Exit status of a request that failed after sudo accepted the password.
@@ -266,7 +267,7 @@ fn dispatch(a: &[String]) -> Result<(), String> {
             set_boot("display", &format!("[all]\n# {}x{}\nhdmi_force_hotplug=1\nhdmi_group=2\nhdmi_mode={}", m.0, m.1, m.2))
         }
         ["audio", "on"] => set_boot("audio", "[all]\ndtparam=audio=on"),
-        _ => admin::dispatch(&s),
+        _ => printer::dispatch(&s).unwrap_or_else(|| admin::dispatch(&s)),
     }
 }
 

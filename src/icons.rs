@@ -8,6 +8,7 @@ pub enum Icon {
     Display,
     Network,
     Sound,
+    Printer,
     Users,
     Clock,
     Keyboard,
@@ -60,6 +61,20 @@ impl Icon {
                     b(17 + r, 16 - r / 2, 2, r, col);
                     b(16 + r, 16 - r / 2 - 2, 2, 2, col);
                     b(16 + r, 16 + r / 2, 2, 2, col);
+                }
+            }
+            Icon::Printer => {
+                // Paper going in, the machine, and a printed page coming out.
+                b(9, 2, 14, 10, DARK);
+                b(10, 3, 12, 9, LIGHT);
+                b(2, 11, 28, 13, DARK);
+                b(3, 12, 26, 11, FACE);
+                b(3, 12, 26, 1, LIGHT);
+                b(23, 15, 3, 2, 0x00c000);
+                b(8, 19, 16, 11, DARK);
+                b(9, 20, 14, 9, LIGHT);
+                for (row, col) in [(22, TEAL), (25, NAVY)] {
+                    b(11, row, 10, 1, col);
                 }
             }
             Icon::Users => {
@@ -198,7 +213,7 @@ mod tests {
     #[test]
     fn icons_stay_inside_their_square() {
         use Icon::*;
-        for i in [Panel, Display, Network, Sound, Users, Clock, Keyboard, System, Key, Info, Warning] {
+        for i in [Panel, Display, Network, Sound, Printer, Users, Clock, Keyboard, System, Key, Info, Warning] {
             let mut c = Canvas::new(48, 48);
             i.draw(&mut c, 8, 8);
             let square = Rect::new(8, 8, 32, 32);
