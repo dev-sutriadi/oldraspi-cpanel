@@ -8,6 +8,9 @@ use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod admin;
+pub use admin::{autologin_user, host_ok, people, ssh_service, user_name_ok, zone_ok, Person, AUTOLOGIN, ZONES};
+
 /// Exit status of a request that failed after sudo accepted the password.
 pub const FAILED: i32 = 3;
 pub const INTERFACES: &str = "/etc/network/interfaces";
@@ -174,6 +177,10 @@ fn edit_interfaces(text: &str, iface: &str, net: &Net) -> String {
 
 /// Run a system tool and return its messages when it fails.
 fn run(cmd: &str, arg: &str) -> Result<(), String> {
+    run_args(cmd, &[arg])
+}
+
+fn run_args(cmd: &str, args: &[&str]) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{cmd}: {e}");
     // Messages go to a file in memory: ifup leaves a DHCP client running that would hold a pipe open.
     // SAFETY: the name is a valid C string, and the new descriptor is owned by nobody else.
@@ -185,7 +192,7 @@ fn run(cmd: &str, arg: &str) -> Result<(), String> {
         std::fs::File::from_raw_fd(fd)
     };
     let status = Command::new(cmd)
-        .arg(arg)
+        .args(args)
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -259,7 +266,7 @@ fn dispatch(a: &[String]) -> Result<(), String> {
             set_boot("display", &format!("[all]\n# {}x{}\nhdmi_force_hotplug=1\nhdmi_group=2\nhdmi_mode={}", m.0, m.1, m.2))
         }
         ["audio", "on"] => set_boot("audio", "[all]\ndtparam=audio=on"),
-        _ => Err("bad request".into()),
+        _ => admin::dispatch(&s),
     }
 }
 

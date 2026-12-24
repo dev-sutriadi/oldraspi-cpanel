@@ -280,6 +280,7 @@ impl Applet for Sound {
             Event::Click(ENABLE) => {
                 return Ok(Act::Root(Job {
                     args: vec!["audio".into(), "on".into()],
+                    secret: None,
                     confirm: None,
                     done: tr("Suara menyala setelah komputer dimulai ulang.", "Sound works after a restart.").into(),
                     close: true,

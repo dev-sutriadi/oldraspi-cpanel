@@ -288,7 +288,7 @@ impl Network {
             Ok(net) => {
                 let mut args = vec!["net".into(), i.name.clone()];
                 args.extend(net.args());
-                Act::Root(Job { args, confirm: None, done: String::new(), close })
+                Act::Root(Job { args, secret: None, confirm: None, done: String::new(), close })
             }
         }
     }

@@ -8,6 +8,10 @@ pub enum Icon {
     Display,
     Network,
     Sound,
+    Users,
+    Clock,
+    Keyboard,
+    System,
     Key,
     Info,
     Warning,
@@ -57,6 +61,52 @@ impl Icon {
                     b(16 + r, 16 - r / 2 - 2, 2, 2, col);
                     b(16 + r, 16 + r / 2, 2, 2, col);
                 }
+            }
+            Icon::Users => {
+                for (dx, shirt) in [(12, NAVY), (0, TEAL)] {
+                    b(dx + 5, 3, 8, 3, DARK);
+                    b(dx + 4, 5, 10, 10, DARK);
+                    b(dx + 5, 6, 8, 8, 0xf0c090);
+                    b(dx + 2, 15, 14, 2, DARK);
+                    b(dx + 1, 17, 16, 12, DARK);
+                    b(dx + 2, 17, 14, 11, shirt);
+                }
+            }
+            Icon::Clock => {
+                disc(c, x + 16, y + 16, 15, DARK);
+                disc(c, x + 16, y + 16, 13, LIGHT);
+                c.fill(Rect::new(x + 15, y + 6, 2, 11), DARK);
+                c.fill(Rect::new(x + 16, y + 15, 8, 2), DARK);
+                for (px, py) in [(15, 4), (26, 15), (15, 26), (4, 15)] {
+                    c.fill(Rect::new(x + px, y + py, 2, 2), NAVY);
+                }
+            }
+            Icon::Keyboard => {
+                b(1, 4, 8, 12, DARK);
+                b(2, 5, 6, 10, LIGHT);
+                b(4, 5, 1, 5, SHADOW);
+                b(9, 9, 8, 2, DARK);
+                b(0, 17, 32, 12, DARK);
+                b(1, 18, 30, 10, FACE);
+                for row in 0..2 {
+                    for k in 0..6 {
+                        b(3 + 5 * k, 19 + 4 * row, 3, 3, LIGHT);
+                    }
+                }
+                b(9, 26, 14, 2, LIGHT);
+            }
+            Icon::System => {
+                b(3, 2, 18, 28, DARK);
+                b(4, 3, 16, 26, FACE);
+                b(4, 3, 16, 1, LIGHT);
+                for i in 0..3 {
+                    b(6, 6 + 4 * i, 12, 2, SHADOW);
+                }
+                b(6, 24, 3, 3, 0x00c000);
+                b(17, 12, 14, 14, DARK);
+                b(18, 13, 12, 12, YELLOW);
+                b(22, 15, 4, 2, DARK);
+                b(23, 18, 2, 5, DARK);
             }
             Icon::Panel => {
                 b(1, 4, 30, 24, DARK);
@@ -148,7 +198,7 @@ mod tests {
     #[test]
     fn icons_stay_inside_their_square() {
         use Icon::*;
-        for i in [Panel, Display, Network, Sound, Key, Info, Warning] {
+        for i in [Panel, Display, Network, Sound, Users, Clock, Keyboard, System, Key, Info, Warning] {
             let mut c = Canvas::new(48, 48);
             i.draw(&mut c, 8, 8);
             let square = Rect::new(8, 8, 32, 32);

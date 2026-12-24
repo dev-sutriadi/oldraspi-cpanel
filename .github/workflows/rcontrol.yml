@@ -53,7 +53,7 @@ jobs:
           if [ "$TAG" = nightly ]; then gh release delete nightly --yes --cleanup-tag || true; fi
           url="https://github.com/$GH_REPO/releases/download/$TAG"
           cat > notes.md <<EOF
-          Control Panel bergaya Windows NT klasik untuk Raspberry Pi 1 (ARMv6, Alpine armhf, X11 + IceWM).
+          Control Panel bergaya Windows NT klasik untuk Raspberry Pi 1 (ARMv6, Alpine armhf, X11).
           Dibuat dari commit $GITHUB_SHA. Diuji di CI dan QEMU, **belum** berarti teruji di Pi 1 fisik.
 
           \`\`\`sh

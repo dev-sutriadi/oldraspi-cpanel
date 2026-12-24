@@ -156,6 +156,11 @@ impl Display {
                 return Ok(Act::Error(format!("{}: {e}", path.display())));
             }
             x.set_background(PALETTE[i])?;
+            let mut s = Saved::load();
+            s.background = Some(PALETTE[i]);
+            if let Err(e) = s.save() {
+                return Ok(Act::Error(e.to_string()));
+            }
             self.color = color;
         }
         let minutes = (0..MINUTES.len()).find(|&i| f.is_on(TIMES + i as u8));
@@ -183,6 +188,7 @@ impl Display {
             });
             return Ok(Act::Root(Job {
                 args: vec!["display".into(), arg],
+                secret: None,
                 confirm,
                 done: tr("Resolusi baru berlaku setelah komputer dimulai ulang.", "The new resolution takes effect after a restart.").into(),
                 close,

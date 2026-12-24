@@ -90,11 +90,25 @@ fn marks(name: &str) -> (String, String) {
     (format!("# rcontrol {name}: begin"), format!("# rcontrol {name}: end"))
 }
 
+/// A layout name that is safe to pass to setxkbmap or write into a configuration file.
+pub fn layout_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_lowercase())
+}
+
 /// Settings of this user that the system forgets, applied again by `rcontrol --restore`.
 #[derive(Default, PartialEq, Debug, Clone)]
 pub struct Saved {
     /// Seconds until the screen goes dark; 0 is never.
     pub blank: Option<u16>,
+    /// Desktop background colour, 0xRRGGBB.
+    pub background: Option<u32>,
+    /// XKB keyboard layout, such as "us".
+    pub layout: Option<String>,
+    /// Key repeat delay in ms and rate per second.
+    pub repeat: Option<(u16, u16)>,
+    /// Pointer speed, 0 to 100.
+    pub pointer: Option<i32>,
+    pub left_handed: Option<bool>,
     /// Card name, mixer control, percent, and whether sound is on.
     pub volumes: Vec<(String, String, i32, bool)>,
 }
@@ -114,6 +128,18 @@ impl Saved {
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
             match k.trim() {
                 "blank" => s.blank = v.trim().parse().ok().filter(|&b| b <= 32767),
+                "background" => {
+                    s.background = v.trim().strip_prefix('#').and_then(|h| u32::from_str_radix(h, 16).ok()).filter(|&c| c <= 0xffffff)
+                }
+                "layout" => s.layout = Some(v.trim().to_string()).filter(|l| layout_ok(l)),
+                "repeat" => {
+                    let mut p = v.split_whitespace().map(str::parse);
+                    if let (Some(Ok(d)), Some(Ok(r))) = (p.next(), p.next()) {
+                        s.repeat = Some((d, r));
+                    }
+                }
+                "pointer" => s.pointer = v.trim().parse().ok().map(|p: i32| p.clamp(0, 100)),
+                "left_handed" => s.left_handed = v.trim().parse().ok(),
                 "volume" => {
                     let p: Vec<_> = v.trim().splitn(4, ' ').collect();
                     if let [card, pct, sound, control] = p[..] {
@@ -132,6 +158,21 @@ impl Saved {
         let mut t = String::from("# Written by rcontrol, applied at login by: rcontrol --restore\n");
         if let Some(b) = self.blank {
             t += &format!("blank = {b}\n");
+        }
+        if let Some(c) = self.background {
+            t += &format!("background = #{c:06x}\n");
+        }
+        if let Some(l) = &self.layout {
+            t += &format!("layout = {l}\n");
+        }
+        if let Some((d, r)) = self.repeat {
+            t += &format!("repeat = {d} {r}\n");
+        }
+        if let Some(p) = self.pointer {
+            t += &format!("pointer = {p}\n");
+        }
+        if let Some(l) = self.left_handed {
+            t += &format!("left_handed = {l}\n");
         }
         for (card, control, pct, on) in &self.volumes {
             t += &format!("volume = {card} {pct} {} {control}\n", if *on { "on" } else { "off" });
@@ -188,6 +229,11 @@ mod tests {
         let s = Saved {
             blank: Some(0),
             volumes: vec![("Headphones".into(), "PCM".into(), 70, true), ("b1".into(), "HDMI A".into(), 5, false)],
+            background: Some(0x008080),
+            layout: Some("us".into()),
+            repeat: Some((300, 40)),
+            pointer: Some(75),
+            left_handed: Some(true),
         };
         assert_eq!(Saved::parse(&s.format()), s);
         assert_eq!(Saved::parse("blank=x\nvolume=1\njunk"), Saved::default());
