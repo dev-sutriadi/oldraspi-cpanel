@@ -452,16 +452,35 @@ impl App {
 
     /// Open a window of its own, or raise the one that is already there.
     fn open(&mut self, name: &'static str) -> Res<()> {
+        // Two of the icons are applications of their own, in their own packages.
+        let other = match name {
+            "programs" => Some(("rapk", "APK Manager")),
+            "disk" => Some(("rdisk", "Ruztpi Disk")),
+            _ => None,
+        };
         self.children.retain_mut(|c| matches!(c.1.try_wait(), Ok(None)));
         if let Some((_, c)) = self.children.iter().find(|c| c.0 == name) {
             return self.x.activate(c.id());
         }
-        match std::env::current_exe().and_then(|exe| Command::new(exe).arg(name).stdin(Stdio::null()).spawn()) {
+        let spawned = match other {
+            Some((program, _)) => Command::new(program).stdin(Stdio::null()).spawn(),
+            None => std::env::current_exe().and_then(|exe| Command::new(exe).arg(name).stdin(Stdio::null()).spawn()),
+        };
+        match spawned {
             Ok(c) => {
                 self.children.push((name, c));
                 Ok(())
             }
-            Err(e) => self.message(Icon::Warning, &e.to_string(), false),
+            Err(e) => {
+                let text = match other {
+                    Some((program, title)) if e.kind() == std::io::ErrorKind::NotFound => format!(
+                        "{title} {}\nsudo apk add {program}",
+                        tr("belum terpasang. Pasang dengan:", "is not installed. Install it with:")
+                    ),
+                    _ => e.to_string(),
+                };
+                self.message(Icon::Warning, &text, false)
+            }
         }
     }
 
