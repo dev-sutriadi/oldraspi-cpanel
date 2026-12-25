@@ -46,16 +46,19 @@ fn disk() -> Option<(u64, u64)> {
     Some((mb(s.f_blocks as u64), mb(s.f_bavail as u64)))
 }
 
+/// "Name version" from a release file of the image.
+fn release(text: &str) -> Option<String> {
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim_matches('"'));
+    let v = get("VERSION=")?;
+    Some(format!("{} {v}", get("NAME=").unwrap_or("Ruztpi OS")))
+}
+
 /// The version of the image, or of Alpine.
 fn version() -> String {
-    for p in ["/etc/ruztpi-release", "/etc/raspi-lite-release"] {
-        let text = read_to_string(p).unwrap_or_default();
-        let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim_matches('"').to_string());
-        if let Some(v) = get("VERSION=") {
-            return format!("{} {v}", get("NAME=").unwrap_or_else(|| "Ruztpi OS".into()));
-        }
-    }
-    format!("Alpine {}", first_line("/etc/alpine-release"))
+    ["/etc/ruztpi-os-release", "/etc/ruztpi-release", "/etc/raspi-lite-release"]
+        .iter()
+        .find_map(|p| release(&read_to_string(p).unwrap_or_default()))
+        .unwrap_or_else(|| format!("Alpine {}", first_line("/etc/alpine-release")))
 }
 
 fn facts() -> String {
@@ -174,6 +177,13 @@ impl System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_image_names_itself() {
+        let text = "NAME=\"Ruztpi OS\"\nVERSION=\"v0.3.0-beta3\"\nBASE=\"Alpine Linux 3.25\"\n";
+        assert_eq!(release(text).as_deref(), Some("Ruztpi OS v0.3.0-beta3"));
+        assert_eq!(release(""), None);
+    }
 
     #[test]
     fn memory_is_read() {
