@@ -13,6 +13,8 @@ pub enum Icon {
     Clock,
     Keyboard,
     System,
+    Programs,
+    Disk,
     Key,
     Info,
     Warning,
@@ -123,6 +125,28 @@ impl Icon {
                 b(22, 15, 4, 2, DARK);
                 b(23, 18, 2, 5, DARK);
             }
+            Icon::Programs => {
+                // A parcel: lid, box and tape.
+                b(3, 8, 26, 7, DARK);
+                b(4, 9, 24, 5, 0xe0b060);
+                b(5, 15, 22, 15, DARK);
+                b(6, 15, 20, 14, 0xc08840);
+                b(14, 9, 4, 20, YELLOW);
+                b(10, 3, 5, 5, DARK);
+                b(17, 3, 5, 5, DARK);
+                b(11, 4, 3, 3, YELLOW);
+                b(18, 4, 3, 3, YELLOW);
+            }
+            Icon::Disk => {
+                // A drive seen from the front, with its light.
+                b(2, 9, 28, 15, DARK);
+                b(3, 10, 26, 13, FACE);
+                b(3, 10, 26, 1, LIGHT);
+                b(5, 13, 22, 2, SHADOW);
+                b(3, 18, 26, 5, SHADOW);
+                b(6, 19, 3, 3, 0x00c000);
+                b(20, 20, 7, 1, DARK);
+            }
             Icon::Panel => {
                 b(1, 4, 30, 24, DARK);
                 b(2, 5, 28, 22, FACE);
@@ -213,7 +237,7 @@ mod tests {
     #[test]
     fn icons_stay_inside_their_square() {
         use Icon::*;
-        for i in [Panel, Display, Network, Sound, Printer, Users, Clock, Keyboard, System, Key, Info, Warning] {
+        for i in [Panel, Display, Network, Sound, Printer, Users, Clock, Keyboard, System, Programs, Disk, Key, Info, Warning] {
             let mut c = Canvas::new(48, 48);
             i.draw(&mut c, 8, 8);
             let square = Rect::new(8, 8, 32, 32);

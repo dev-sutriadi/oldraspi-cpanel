@@ -21,6 +21,8 @@ Nama programnya `rcontrol`.
 | Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
 | Waktu | Zona waktu, sinkronisasi otomatis (chrony), atau atur jam sendiri | Ya |
 | Mouse/Keyboard | Tata letak, pengulangan tombol, kecepatan mouse, tangan kiri | Tidak |
+| Programs | Membuka APK Manager (`rapk`): pasang dan hapus aplikasi | Diurus APK Manager |
+| Disk | Membuka Ruztpi Disk (`rdisk`): kartu SD, USB, partisi | Diurus Ruztpi Disk |
 | Sistem | Info komputer, versi, memori, penyimpanan, nama komputer, SSH | Ya |
 
 Administrator terakhir tidak bisa dihapus atau dicabut haknya. Akun sendiri dan akun yang masuk otomatis tidak bisa
