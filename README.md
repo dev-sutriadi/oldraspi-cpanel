@@ -90,6 +90,11 @@ menjalankan dirinya lewat `sudo` sebagai `rcontrol --helper`. Kata sandi dikirim
 tersimpan dan tidak muncul di daftar proses. Bagian itu ([src/helper.rs](src/helper.rs)) hanya menerima beberapa
 permintaan yang nilainya diperiksa dulu.
 
+Dialog kata sandinya dipakai bersama aplikasi Ruztpi lain
+([oldraspi-common](https://github.com/dev-sutriadi/oldraspi-common)). Bila **Ingat selama aplikasi terbuka** dicentang,
+kata sandi disimpan di memori jendela itu saja (tiap bagian Control Panel punya jendela sendiri), tidak pernah ke
+berkas, dan dibuang begitu jendela ditutup atau `sudo` menolaknya.
+
 ## Membangun
 
 ```sh

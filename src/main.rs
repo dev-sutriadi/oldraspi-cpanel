@@ -21,12 +21,13 @@ mod x;
 use draw::*;
 use icons::Icon;
 use panel::{label, Act, Applet, Job, CANCEL, OK};
+use ruztpi_dialog::{sudo, PasswordDialog, PasswordOutcome, Secret};
 use settings::tr;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use ui::{Form, Id, Key, Kind, Widget};
+use ui::{Form, Key, Kind, Widget};
 use x::{Res, X};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -42,7 +43,6 @@ Usage: rcontrol [display | network | sound | printer | users | datetime | input 
 
 /// How often live windows look for news.
 const TICK: Duration = Duration::from_secs(3);
-const PASSWORD: Id = 1;
 
 /// A window with its form, and what the X server currently shows of it.
 struct Pane {
@@ -53,8 +53,11 @@ struct Pane {
 }
 
 impl Pane {
-    fn present(&mut self, x: &X, f: &mut Fonts) -> Res<()> {
-        self.form.draw(&mut self.canvas, f);
+    fn present(&mut self, x: &X, f: &mut Fonts, password: Option<&mut PasswordDialog>) -> Res<()> {
+        match password {
+            Some(d) => self.canvas.px.copy_from_slice(d.render()),
+            None => self.form.draw(&mut self.canvas, f),
+        }
         let c = &self.canvas;
         let mut r = Rect::new(0, 0, c.w, c.h);
         if let Some(old) = &self.shown {
@@ -80,7 +83,8 @@ enum Modal {
     /// Close the main window afterwards when true.
     Message(bool),
     Confirm(Job),
-    Password(Job),
+    /// The shared dialog draws this window and takes its input.
+    Password(Job, Box<PasswordDialog>),
 }
 
 struct App {
@@ -96,6 +100,9 @@ struct App {
     keys: Vec<[Keysym; 2]>,
     first_key: Keycode,
     quit: bool,
+    /// The administrator password, in memory only, when the user asked to keep it while this
+    /// window is open.
+    remembered: Option<Secret>,
 }
 
 fn main() {
@@ -167,6 +174,7 @@ impl App {
             keys: Vec::new(),
             first_key: 0,
             quit: false,
+            remembered: None,
         };
         a.load_keys()?;
         Ok(a)
@@ -269,9 +277,13 @@ impl App {
                 }
             }
             self.main.form.busy = self.running.is_some();
-            self.main.present(&self.x, &mut self.f)?;
-            if let Some((p, _)) = &mut self.modal {
-                p.present(&self.x, &mut self.f)?;
+            self.main.present(&self.x, &mut self.f, None)?;
+            if let Some((p, m)) = &mut self.modal {
+                let password = match m {
+                    Modal::Password(_, d) => Some(&mut **d),
+                    _ => None,
+                };
+                p.present(&self.x, &mut self.f, password)?;
             }
             self.x.conn.flush()?;
             // Waiting for replies above may have queued events that poll() cannot see.
@@ -315,9 +327,27 @@ impl App {
             Event::ClientMessage(e) if e.data.as_data32()[0] == self.x.a.WM_DELETE_WINDOW => {
                 // The main window waits for its dialog and for a running change.
                 if self.is_top(e.window) && self.running.is_none() {
-                    self.act(ui::Event::Cancel)?;
+                    if self.password_box().is_some() {
+                        self.password(PasswordOutcome::Cancel)?;
+                    } else {
+                        self.act(ui::Event::Cancel)?;
+                    }
                 }
             }
+            Event::ButtonPress(e) if self.is_top(e.event) && self.password_box().is_some() => {
+                if let (Some(d), 1) = (self.password_box(), e.detail) {
+                    d.press(e.event_x as i32, e.event_y as i32);
+                }
+            }
+            Event::ButtonRelease(e) if e.detail == 1 && self.password_box().is_some() => {
+                if self.is_top(e.event) {
+                    let outcome = self.password_box().map(|d| d.release(e.event_x as i32, e.event_y as i32));
+                    if let Some(o) = outcome {
+                        self.password(o)?;
+                    }
+                }
+            }
+            Event::KeyPress(e) if self.password_box().is_some() => self.password_key(&e)?,
             Event::ButtonPress(e) if self.is_top(e.event) => {
                 let ev = self.top().press(e.event_x as i32, e.event_y as i32, e.detail, e.time);
                 self.maybe(ev)?;
@@ -335,6 +365,48 @@ impl App {
             _ => {}
         }
         Ok(())
+    }
+
+    fn password_box(&mut self) -> Option<&mut PasswordDialog> {
+        match &mut self.modal {
+            Some((_, Modal::Password(_, d))) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn password_key(&mut self, e: &KeyPressEvent) -> Res<()> {
+        let ctrl = u16::from(e.state) & u16::from(ModMask::CONTROL) != 0;
+        let symbol = match self.translate(e) {
+            Some(Key::Char(c)) => u32::from(c),
+            Some(Key::Enter) => 0xff0d,
+            Some(Key::Escape) => 0xff1b,
+            Some(Key::Backspace) => 0xff08,
+            // Ctrl+U empties the field.
+            None if ctrl => self.plain_symbol(e),
+            _ => return Ok(()),
+        };
+        match self.password_box().map(|d| d.key(symbol, ctrl)) {
+            Some(o) => self.password(o),
+            None => Ok(()),
+        }
+    }
+
+    fn plain_symbol(&self, e: &KeyPressEvent) -> u32 {
+        let i = e.detail.checked_sub(self.first_key).map(usize::from);
+        i.and_then(|i| self.keys.get(i)).map_or(0, |k| k[0])
+    }
+
+    /// Act on what the password dialog was told.
+    fn password(&mut self, outcome: PasswordOutcome) -> Res<()> {
+        if outcome == PasswordOutcome::Stay {
+            return Ok(());
+        }
+        let Some((pane, Modal::Password(job, dialog))) = self.modal.take() else { return Ok(()) };
+        self.x.conn.destroy_window(pane.win)?;
+        match outcome {
+            PasswordOutcome::Accept(secret) => self.launch(job, Some((secret, dialog.remember()))),
+            _ => Ok(()),
+        }
     }
 
     fn motion(&mut self, e: MotionNotifyEvent) -> Res<()> {
@@ -400,10 +472,6 @@ impl App {
         match modal {
             Modal::Message(close) => self.quit = close,
             Modal::Confirm(job) if ok => return self.ask_password(job),
-            Modal::Password(job) if ok => {
-                let password = pane.form.text(PASSWORD).to_string();
-                return self.launch(job, Some(&password));
-            }
             _ => {}
         }
         Ok(())
@@ -424,11 +492,18 @@ impl App {
         if unsafe { libc::geteuid() } == 0 {
             return self.launch(job, None);
         }
-        let text = tr(
-            "Perubahan ini memerlukan hak administrator.\nMasukkan kata sandi Anda (sudo):",
-            "This change needs administrator rights.\nEnter your password (sudo):",
-        );
-        self.dialog(Icon::Key, text, tr("Kata sandi", "Password"), Modal::Password(job))
+        if let Some(secret) = self.remembered.take() {
+            return self.launch(job, Some((secret, true)));
+        }
+        self.password_dialog(job, PasswordDialog::new())
+    }
+
+    fn password_dialog(&mut self, job: Job, dialog: PasswordDialog) -> Res<()> {
+        let (w, h) = dialog.size();
+        let win = self.x.window(w, h, dialog.title(), &Icon::Key.property(), Some(self.main.win))?;
+        let pane = Pane { win, form: Form::new(Vec::new(), OK), canvas: Canvas::new(w, h), shown: None };
+        self.modal = Some((pane, Modal::Password(job, Box::new(dialog))));
+        Ok(())
     }
 
     fn message(&mut self, icon: Icon, text: &str, close: bool) -> Res<()> {
@@ -445,12 +520,7 @@ impl App {
             Widget::new(ui::NONE, (12, 14, 32, 32), "", Kind::Picture(icon)),
             label((56, 16, w - 60, text_h), &lines.join("\n")),
         ];
-        let mut y = 16 + text_h + 10;
-        if let Modal::Password(_) = modal {
-            let edit = Kind::Edit { cur: 0, all: false, secret: true };
-            v.push(Widget::new(PASSWORD, (56, y - 4, w - 72, 22), "", edit));
-            y += 28;
-        }
+        let y = 16 + text_h + 10;
         let two = !matches!(modal, Modal::Message(_));
         let x0 = if two { w / 2 - 79 } else { w / 2 - 38 };
         v.push(Widget::new(OK, (x0, y, 76, 24), "OK", Kind::Button));
@@ -484,25 +554,28 @@ impl App {
     }
 
     /// Run the helper as root, with the password on standard input so that it shows up nowhere.
-    fn launch(&mut self, job: Job, password: Option<&str>) -> Res<()> {
+    /// `password` comes with whether to keep it for the next change.
+    fn launch(&mut self, job: Job, password: Option<(Secret, bool)>) -> Res<()> {
         let exe = std::env::current_exe()?;
         let mut c = match password {
-            Some(_) => {
-                let mut c = Command::new("sudo");
-                // -k ignores an earlier login, so the password is always checked.
-                c.args(["-k", "-S", "-p", "", "--"]).arg(exe);
-                c
-            }
+            Some(_) => sudo(&exe),
             None => Command::new(exe),
         };
         c.arg("--helper").args(&job.args).env("LC_ALL", "C");
         match c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
             Ok(mut child) => {
                 if let Some(mut pipe) = child.stdin.take() {
-                    // sudo reads exactly one line and leaves the rest to the helper.
-                    let lines: String = [password, job.secret.as_deref()].iter().flatten().map(|l| format!("{l}\n")).collect();
-                    // Fails only when sudo already gave up, which reap() reports.
-                    let _ = pipe.write_all(lines.as_bytes());
+                    // sudo reads exactly one line and leaves the rest to the helper. Writing
+                    // fails only when sudo already gave up, which reap() reports.
+                    if let Some((secret, _)) = &password {
+                        let _ = secret.send(&mut pipe);
+                    }
+                    if let Some(line) = &job.secret {
+                        let _ = pipe.write_all(format!("{line}\n").as_bytes());
+                    }
+                }
+                if let Some((secret, true)) = password {
+                    self.remembered = Some(secret);
                 }
                 self.running = Some((child, job));
                 Ok(())
@@ -535,14 +608,23 @@ impl App {
             let n = e.take(2048).read(&mut buf).unwrap_or(0);
             err = String::from_utf8_lossy(&buf[..n]).trim().to_string();
         }
+        if status.code() != Some(helper::FAILED) {
+            // sudo did not let us in: whatever was remembered is no good.
+            self.remembered = None;
+            if wrong_password(&err) {
+                return self.password_dialog(job, PasswordDialog::wrong());
+            }
+        }
         let head = if status.code() == Some(helper::FAILED) {
             tr("Perubahan gagal diterapkan.", "The change could not be applied.")
         } else {
-            tr(
-                "Kata sandi salah, atau akun ini tidak boleh memakai sudo.",
-                "Wrong password, or this account may not use sudo.",
-            )
+            tr("Akun ini tidak boleh memakai sudo.", "This account may not use sudo.")
         };
         self.message(Icon::Warning, &format!("{head}\n\n{err}"), false)
     }
+}
+
+/// What sudo-rs and sudo say about a refused password.
+fn wrong_password(err: &str) -> bool {
+    ["Authentication failed", "incorrect password", "try again"].iter().any(|m| err.contains(m))
 }

@@ -76,11 +76,12 @@ dependencies = [
 
 [[package]]
 name = "rcontrol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ab_glyph",
  "libc",
  "memmap2",
+ "ruztpi-dialog",
  "x11rb",
 ]
 
@@ -95,6 +96,37 @@ dependencies = [
  "libc",
  "linux-raw-sys",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "ruztpi-dialog"
+version = "0.8.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.8.0#7885e8b36ca6a2576e455d3cf904f242412d906e"
+dependencies = [
+ "ruztpi-icons",
+ "ruztpi-text",
+ "ruztpi-ui",
+]
+
+[[package]]
+name = "ruztpi-icons"
+version = "0.8.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.8.0#7885e8b36ca6a2576e455d3cf904f242412d906e"
+
+[[package]]
+name = "ruztpi-text"
+version = "0.8.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.8.0#7885e8b36ca6a2576e455d3cf904f242412d906e"
+
+[[package]]
+name = "ruztpi-ui"
+version = "0.8.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.8.0#7885e8b36ca6a2576e455d3cf904f242412d906e"
+dependencies = [
+ "ab_glyph",
+ "memmap2",
+ "ruztpi-icons",
+ "ruztpi-text",
 ]
 
 [[package]]
