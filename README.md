@@ -30,12 +30,15 @@ dihapus. Nama komputer baru berlaku setelah mulai ulang.
 
 ## Layar sambutan
 
-`rcontrol welcome [AKUN]` (dijalankan sebagai root, akun bawaan `pi`) menanyakan nama, kata sandi, zona waktu, dan
+`rcontrol welcome [AKUN [KATA_SANDI_BAWAAN]]` (dijalankan sebagai root, akun bawaan `pi`) menanyakan nama, kata sandi, zona waktu, dan
 tata letak papan ketik. Tidak perlu window manager, jadi image bisa menjalankannya sebelum ada yang masuk:
 
 ```sh
 xinit /usr/bin/rcontrol welcome -- -nolisten tcp vt1
 ```
+
+Bila `KATA_SANDI_BAWAAN` diberikan, jendela menampilkannya dan isian kata sandi boleh dikosongkan untuk tetap
+memakainya. Akunnya harus sudah punya kata sandi. Tanpa itu, kata sandi baru wajib diisi.
 
 Programnya keluar 0 hanya bila setelan sudah diterapkan, lalu menulis `/etc/rcontrol/welcome-done`.
 
