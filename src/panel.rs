@@ -4,7 +4,7 @@ use crate::icons::Icon;
 use crate::settings::tr;
 use crate::ui::{Event, Form, Id, Kind, Widget};
 use crate::x::{Res, X};
-use crate::{datetime, display, input, network, printer, sound, system, users};
+use crate::{boot, datetime, display, input, network, printer, sound, system, users};
 
 pub const OK: Id = 250;
 pub const CANCEL: Id = 251;
@@ -60,6 +60,7 @@ pub fn open(name: Option<&str>) -> Option<Box<dyn Applet>> {
         Some("datetime") => Box::<datetime::DateTime>::default(),
         Some("input") => Box::<input::Input>::default(),
         Some("system") => Box::<system::System>::default(),
+        Some("boot") => Box::<boot::Boot>::default(),
         Some(_) => return None,
     })
 }
@@ -83,7 +84,7 @@ struct Panel;
 const ICONS: Id = 1;
 const STATUS: Id = 2;
 
-fn items() -> [(&'static str, Icon, &'static str, &'static str); 10] {
+fn items() -> [(&'static str, Icon, &'static str, &'static str); 11] {
     [
         ("display", Icon::Display, tr("Layar", "Display"), tr("Mengatur latar, resolusi, dan matinya layar", "Background, resolution and screen blanking")),
         ("network", Icon::Network, tr("Jaringan", "Network"), tr("Melihat dan mengatur alamat IP", "View and change IP addresses")),
@@ -93,6 +94,7 @@ fn items() -> [(&'static str, Icon, &'static str, &'static str); 10] {
         ("datetime", Icon::Clock, tr("Waktu", "Date/Time"), tr("Tanggal, jam, dan zona waktu", "Date, time and time zone")),
         ("input", Icon::Keyboard, tr("Mouse/Keyboard", "Mouse/Keyboard"), tr("Tata letak papan ketik dan kecepatan", "Keyboard layout and speed")),
         ("system", Icon::System, tr("Sistem", "System"), tr("Nama komputer, memori, dan SSH", "Computer name, memory and SSH")),
+        ("boot", Icon::Boot, "Boot", tr("Memori grafis, driver video, dan overclock", "Graphics memory, video driver and overclock")),
         ("programs", Icon::Programs, "Programs", tr("Memasang dan menghapus aplikasi (APK Manager)", "Install and remove applications (APK Manager)")),
         ("disk", Icon::Disk, "Disk", tr("Kartu SD, USB, dan partisi (Ruztpi Disk)", "SD card, USB drives and partitions (Ruztpi Disk)")),
     ]
@@ -116,7 +118,7 @@ impl Applet for Panel {
         Ok(Form::new(
             vec![
                 Widget::new(ICONS, (2, 2, 396, 242), "", Kind::Icons { items: icons, sel: None }),
-                Widget::new(STATUS, (2, 246, 396, 20), tr("10 objek", "10 objects"), Kind::Status),
+                Widget::new(STATUS, (2, 246, 396, 20), tr("11 objek", "11 objects"), Kind::Status),
             ],
             0,
         ))
@@ -125,7 +127,7 @@ impl Applet for Panel {
     fn event(&mut self, _x: &X, f: &mut Form, ev: Event) -> Res<Act> {
         let all = items();
         let at = all.get(f.selected(ICONS));
-        f.set_text(STATUS, at.map_or(tr("10 objek", "10 objects"), |i| i.3));
+        f.set_text(STATUS, at.map_or(tr("11 objek", "11 objects"), |i| i.3));
         Ok(match (ev, at) {
             (Event::Click(ICONS), Some(i)) => Act::Open(i.0),
             (Event::Cancel, _) => Act::Close,

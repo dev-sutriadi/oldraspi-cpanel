@@ -13,6 +13,7 @@ pub enum Icon {
     Clock,
     Keyboard,
     System,
+    Boot,
     Programs,
     Disk,
     Key,
@@ -124,6 +125,22 @@ impl Icon {
                 b(18, 13, 12, 12, YELLOW);
                 b(22, 15, 4, 2, DARK);
                 b(23, 18, 2, 5, DARK);
+            }
+            Icon::Boot => {
+                // A chip with its pins and a lightning bolt.
+                for i in 0..4 {
+                    let at = 8 + 5 * i;
+                    for (px, py, w, h) in [(at, 2, 2, 5), (at, 25, 2, 5), (2, at, 5, 2), (25, at, 5, 2)] {
+                        b(px, py, w, h, SHADOW);
+                    }
+                }
+                b(6, 6, 20, 20, DARK);
+                b(7, 7, 18, 18, NAVY);
+                for i in 0..6 {
+                    b(18 - i, 9 + i, 3, 1, YELLOW);
+                    b(16 - i, 17 + i, 3, 1, YELLOW);
+                }
+                b(12, 15, 9, 2, YELLOW);
             }
             Icon::Programs => {
                 // A parcel: lid, box and tape.
@@ -237,7 +254,7 @@ mod tests {
     #[test]
     fn icons_stay_inside_their_square() {
         use Icon::*;
-        for i in [Panel, Display, Network, Sound, Printer, Users, Clock, Keyboard, System, Programs, Disk, Key, Info, Warning] {
+        for i in [Panel, Display, Network, Sound, Printer, Users, Clock, Keyboard, System, Boot, Programs, Disk, Key, Info, Warning] {
             let mut c = Canvas::new(48, 48);
             i.draw(&mut c, 8, 8);
             let square = Rect::new(8, 8, 32, 32);
