@@ -21,7 +21,7 @@ Nama programnya `rcontrol`.
 | Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
 | Waktu | Zona waktu, sinkronisasi otomatis (chrony), atau atur jam sendiri | Ya |
 | Regional | Format angka, mata uang, tanggal, dan jam per wilayah | Tidak |
-| Mouse/Keyboard | Tata letak, pengulangan tombol, kecepatan mouse, tangan kiri | Tidak |
+| Mouse/Keyboard | Tata letak (bisa dua, ganti dengan Alt+Shift: Arab, Rusia, Yunani), pengulangan tombol, kecepatan mouse, tangan kiri | Tidak |
 | Boot | Memori grafis (`gpu_mem`), driver video (firmware atau KMS), overclock Pi 1, bingkai overscan | Ya |
 | Programs | Membuka APK Manager (`rapk`): pasang dan hapus aplikasi | Diurus APK Manager |
 | Disk | Membuka Ruztpi Disk (`rdisk`): kartu SD, USB, partisi | Diurus Ruztpi Disk |

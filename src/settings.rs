@@ -102,7 +102,7 @@ pub struct Saved {
     pub blank: Option<u16>,
     /// Desktop background colour, 0xRRGGBB.
     pub background: Option<u32>,
-    /// XKB keyboard layout, such as "us".
+    /// XKB keyboard layout, such as "us", or two, such as "us,ara".
     pub layout: Option<String>,
     /// Key repeat delay in ms and rate per second.
     pub repeat: Option<(u16, u16)>,
@@ -131,7 +131,7 @@ impl Saved {
                 "background" => {
                     s.background = v.trim().strip_prefix('#').and_then(|h| u32::from_str_radix(h, 16).ok()).filter(|&c| c <= 0xffffff)
                 }
-                "layout" => s.layout = Some(v.trim().to_string()).filter(|l| layout_ok(l)),
+                "layout" => s.layout = Some(v.trim().to_string()).filter(|l| l.split(',').all(layout_ok)),
                 "repeat" => {
                     let mut p = v.split_whitespace().map(str::parse);
                     if let (Some(Ok(d)), Some(Ok(r))) = (p.next(), p.next()) {
@@ -230,7 +230,7 @@ mod tests {
             blank: Some(0),
             volumes: vec![("Headphones".into(), "PCM".into(), 70, true), ("b1".into(), "HDMI A".into(), 5, false)],
             background: Some(0x008080),
-            layout: Some("us".into()),
+            layout: Some("us,ara".into()),
             repeat: Some((300, 40)),
             pointer: Some(75),
             left_handed: Some(true),
