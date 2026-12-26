@@ -13,6 +13,7 @@ const RATE: Id = 3;
 const SPEED: Id = 4;
 const LEFT: Id = 5;
 const TRY: Id = 6;
+const SECOND: Id = 7;
 
 /// XKB layouts offered, with a name for people.
 pub const LAYOUTS: [(&str, &str); 10] = [
@@ -28,6 +29,27 @@ pub const LAYOUTS: [(&str, &str); 10] = [
     ("ch", "Schweiz"),
 ];
 
+/// Layouts that only make sense as the second one: the first stays Latin, so that passwords and
+/// commands can always be typed.
+pub const OTHER_SCRIPTS: [(&str, &str); 3] = [("ara", "Arab"), ("ru", "Rusia"), ("gr", "Yunani")];
+
+/// The key combination that switches between the two layouts.
+const SWITCH: &str = "grp:alt_shift_toggle";
+
+/// What the list of second layouts offers, after "none".
+fn seconds() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    OTHER_SCRIPTS.iter().chain(&LAYOUTS)
+}
+
+/// The arguments for setxkbmap: "us", or "us,ara" with the switching keys.
+fn xkb_args(layouts: &str) -> Vec<&str> {
+    let mut args = vec!["-layout", layouts, "-option", ""];
+    if layouts.contains(',') {
+        args.extend(["-option", SWITCH]);
+    }
+    args
+}
+
 fn run(cmd: &str, args: &[&str]) -> String {
     Command::new(cmd)
         .args(args)
@@ -39,10 +61,14 @@ fn run(cmd: &str, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-pub fn current_layout() -> Option<String> {
+/// All layouts in use, such as "us,ara".
+fn current_layouts() -> String {
     let q = run("setxkbmap", &["-query"]);
-    let l = q.lines().find_map(|l| l.strip_prefix("layout:"))?;
-    Some(l.trim().split(',').next()?.to_string())
+    q.lines().find_map(|l| l.strip_prefix("layout:")).map_or_else(String::new, |l| l.trim().to_string())
+}
+
+pub fn current_layout() -> Option<String> {
+    current_layouts().split(',').next().filter(|l| !l.is_empty()).map(str::to_string)
 }
 
 /// Delay in ms and rate per second from "xset q".
@@ -72,7 +98,7 @@ fn rate_at(r: u16) -> i32 {
 /// Apply what the user saved, at login.
 pub fn restore(s: &Saved) {
     if let Some(l) = &s.layout {
-        run("setxkbmap", &["-layout", l]);
+        run("setxkbmap", &xkb_args(l));
     }
     if let Some((d, r)) = s.repeat {
         run("xset", &["r", "rate", &d.to_string(), &r.to_string()]);
@@ -100,6 +126,8 @@ pub fn restore(s: &Saved) {
 #[derive(Default)]
 pub struct Input {
     layout: usize,
+    /// Row in the list of second layouts; 0 is none.
+    second: usize,
     repeat: (i32, i32),
     speed: Option<i32>,
     left: bool,
@@ -115,12 +143,15 @@ impl Applet for Input {
     }
 
     fn size(&self) -> (i32, i32) {
-        (380, 424)
+        (380, 440)
     }
 
     fn form(&mut self, x: &X) -> Res<Form> {
         let (w, h) = self.size();
         let now = current_layout();
+        let both = current_layouts();
+        let other = both.split(',').nth(1);
+        self.second = seconds().position(|l| Some(l.0) == other).map_or(0, |i| i + 1);
         self.layout = LAYOUTS.iter().position(|l| Some(l.0) == now.as_deref()).unwrap_or(usize::MAX);
         let (d, r) = parse_repeat(&run("xset", &["q"])).unwrap_or((660, 25));
         self.repeat = (delay_at(d), rate_at(r));
@@ -128,24 +159,28 @@ impl Applet for Input {
         self.left = x.left_handed()?;
         let items: Vec<String> = LAYOUTS.iter().map(|l| l.1.to_string()).collect();
         let sel = if self.layout < items.len() { self.layout } else { 0 };
+        let mut others = vec![tr("(tidak ada)", "(none)").to_string()];
+        others.extend(seconds().map(|l| l.1.to_string()));
         let slider = |id, y, v: i32| Widget::new(id, (160, y, 190, 30), "", Kind::Slider { v });
         let mut v = vec![
-            group((8, 6, w - 16, 206), tr("Papan ketik", "Keyboard")),
-            label((22, 26, 130, 16), tr("Tata letak", "Layout")),
-            Widget::new(LAYOUT, (160, 26, 190, 68), "", Kind::List { items, sel, top: sel.saturating_sub(2).min(6) }),
-            label((22, 108, 130, 30), tr("Jeda sebelum\nmengulang", "Repeat delay")),
-            slider(DELAY, 104, self.repeat.0),
-            label((22, 146, 130, 16), tr("Kecepatan ulang", "Repeat rate")),
-            slider(RATE, 142, self.repeat.1),
-            label((22, 184, 130, 16), tr("Coba di sini", "Try it here")),
-            Widget::new(TRY, (160, 180, 190, 22), "", Kind::Edit { cur: 0, all: false, secret: false }),
-            group((8, 222, w - 16, 112), "Mouse"),
-            label((22, 246, 130, 16), tr("Kecepatan", "Pointer speed")),
-            slider(SPEED, 242, self.speed.unwrap_or(50)),
-            Widget::new(LEFT, (22, 284, w - 44, 16), tr("Untuk tangan kiri (tukar tombol)", "Left-handed (swap buttons)"), Kind::Check { on: self.left }),
+            group((8, 6, w - 16, 222), tr("Papan ketik", "Keyboard")),
+            label((22, 26, 160, 16), tr("Tata letak", "Layout")),
+            Widget::new(LAYOUT, (22, 44, 162, 68), "", Kind::List { items, sel, top: sel.saturating_sub(2).min(6) }),
+            label((196, 26, 160, 16), tr("Kedua (Alt+Shift)", "Second (Alt+Shift)")),
+            Widget::new(SECOND, (196, 44, 162, 68), "", Kind::List { items: others, sel: self.second, top: self.second.saturating_sub(2).min(10) }),
+            label((22, 124, 130, 30), tr("Jeda sebelum\nmengulang", "Repeat delay")),
+            slider(DELAY, 120, self.repeat.0),
+            label((22, 162, 130, 16), tr("Kecepatan ulang", "Repeat rate")),
+            slider(RATE, 158, self.repeat.1),
+            label((22, 200, 130, 16), tr("Coba di sini", "Try it here")),
+            Widget::new(TRY, (160, 196, 190, 22), "", Kind::Edit { cur: 0, all: false, secret: false }),
+            group((8, 238, w - 16, 112), "Mouse"),
+            label((22, 262, 130, 16), tr("Kecepatan", "Pointer speed")),
+            slider(SPEED, 258, self.speed.unwrap_or(50)),
+            Widget::new(LEFT, (22, 300, w - 44, 16), tr("Untuk tangan kiri (tukar tombol)", "Left-handed (swap buttons)"), Kind::Check { on: self.left }),
         ];
         if self.speed.is_none() {
-            v.push(label((22, 308, w - 44, 16), tr("Kecepatan mouse ini tidak bisa diubah.", "This mouse speed cannot be changed.")));
+            v.push(label((22, 324, w - 44, 16), tr("Kecepatan mouse ini tidak bisa diubah.", "This mouse speed cannot be changed.")));
         }
         v.extend(buttons(w, h));
         let mut f = Form::new(v, OK);
@@ -170,13 +205,16 @@ impl Input {
         let speed = self.speed.map(|_| f.slider(SPEED));
         let left = f.is_on(LEFT);
         // An unknown layout stays as it is unless another one is picked.
-        let new_layout = layout != self.layout && (self.layout != usize::MAX || layout != 0);
+        let second = f.selected(SECOND);
+        let new_layout = second != self.second || (layout != self.layout && (self.layout != usize::MAX || layout != 0));
         if !new_layout && repeat == self.repeat && speed == self.speed && left == self.left {
             return Ok(if close { Act::Close } else { Act::None });
         }
         let mut s = Saved::load();
         if new_layout {
-            s.layout = Some(LAYOUTS[layout].0.into());
+            let first = LAYOUTS[layout].0;
+            let other = second.checked_sub(1).and_then(|i| seconds().nth(i)).filter(|l| l.0 != first);
+            s.layout = Some(other.map_or_else(|| first.into(), |l| format!("{first},{}", l.0)));
         }
         if repeat != self.repeat {
             s.repeat = Some((delay_of(repeat.0), rate_of(repeat.1)));
@@ -193,7 +231,7 @@ impl Input {
             return Ok(Act::Error(e.to_string()));
         }
         if new_layout {
-            self.layout = layout;
+            (self.layout, self.second) = (layout, second);
         }
         (self.repeat, self.speed, self.left) = (repeat, speed, left);
         Ok(if close { Act::Close } else { Act::None })
@@ -203,6 +241,12 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_layouts_get_switching_keys() {
+        assert_eq!(xkb_args("us"), ["-layout", "us", "-option", ""]);
+        assert_eq!(xkb_args("us,ara"), ["-layout", "us,ara", "-option", "", "-option", SWITCH]);
+    }
 
     #[test]
     fn repeat_is_read_and_scaled() {
