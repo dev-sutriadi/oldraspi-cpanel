@@ -15,7 +15,7 @@ Nama programnya `rcontrol`.
 | Ikon | Yang bisa diatur | Hak root |
 |---|---|---|
 | Layar | Warna latar, waktu layar mati, resolusi | Hanya resolusi |
-| Jaringan | Status adaptor, DHCP atau alamat IP tetap, DNS, mematikan IPv6 | Ya |
+| Jaringan | Status adaptor, DHCP atau alamat IP tetap, DNS, melihat dan mematikan IPv6 | Ya |
 | Suara | Perangkat keluaran, volume, bisu, nada uji, menyalakan suara bawaan Pi | Hanya menyalakan suara bawaan |
 | Printer | Pasang printer Wi-Fi/LAN atau USB, halaman uji, printer bawaan, antrean | Pasang dan hapus |
 | Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
