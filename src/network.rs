@@ -1,13 +1,13 @@
 //! Network: adapter status and IPv4 settings.
 
-use crate::helper::{iface_ok, read_net, Net, INTERFACES};
+use crate::helper::{iface_ok, ipv6_off, read_net, Net, INTERFACES};
 use crate::icons::Icon;
 use crate::panel::*;
 use crate::settings::tr;
 use crate::ui::{Event, Form, Id, Kind, Widget};
 use crate::x::{Res, X};
 use std::fs::read_to_string;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 const LIST: Id = 1;
@@ -20,6 +20,8 @@ const GATEWAY: Id = 7;
 const DNS1: Id = 8;
 const DNS2: Id = 9;
 const NOTE: Id = 10;
+const NO_IPV6: Id = 11;
+const SHOW_IPV6: Id = 12;
 const FIELDS: [Id; 5] = [ADDR, MASK, GATEWAY, DNS1, DNS2];
 
 struct Iface {
@@ -74,6 +76,49 @@ fn gateway(routes: &str, iface: &str) -> Option<Ipv4Addr> {
         // The kernel prints the address in memory order.
         Some(Ipv4Addr::from(hex(w[2])?.to_ne_bytes()))
     })
+}
+
+fn hex6(s: &str) -> Option<Ipv6Addr> {
+    u128::from_str_radix(s, 16).ok().filter(|_| s.len() == 32).map(Ipv6Addr::from)
+}
+
+/// IPv6 addresses of an interface with their prefix length, from /proc/net/if_inet6. The ones that
+/// reach other networks come first.
+fn addresses6(table: &str, iface: &str) -> Vec<(Ipv6Addr, u32)> {
+    let mut v: Vec<_> = table
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|w| w.len() == 6 && w[5] == iface)
+        .filter_map(|w| Some((hex6(w[0])?, u32::from_str_radix(w[2], 16).ok()?)))
+        .collect();
+    v.sort_by_key(|a| link_local(&a.0));
+    v
+}
+
+fn link_local(a: &Ipv6Addr) -> bool {
+    a.segments()[0] & 0xffc0 == 0xfe80
+}
+
+/// Default IPv6 gateway of an interface from /proc/net/ipv6_route.
+fn gateway6(routes: &str, iface: &str) -> Option<Ipv6Addr> {
+    routes.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).find_map(|w| {
+        let default = w.len() == 10 && w[9] == iface && w[1] == "00" && hex6(w[0])?.is_unspecified();
+        hex6(w.get(4)?).filter(|g| default && !g.is_unspecified())
+    })
+}
+
+/// What the "Show IPv6" button tells about an adapter.
+fn info6(name: &str, table: &str, routes: &str) -> String {
+    let list = addresses6(table, name);
+    if list.is_empty() {
+        return format!("{} {name}.", tr("Tidak ada alamat IPv6 di", "There is no IPv6 address on"));
+    }
+    let mut s = format!("{} {name}:", tr("Alamat IPv6", "IPv6 addresses of"));
+    for (a, bits) in &list {
+        let note = if link_local(a) { tr(" (hanya jaringan lokal)", " (local network only)") } else { "" };
+        s += &format!("\n{a}/{bits}{note}");
+    }
+    s + &format!("\nGateway: {}", gateway6(routes, name).map_or("-".into(), |g| g.to_string()))
 }
 
 fn scan() -> Vec<Iface> {
@@ -145,7 +190,7 @@ impl Applet for Network {
     }
 
     fn size(&self) -> (i32, i32) {
-        (380, 420)
+        (380, 444)
     }
 
     fn form(&mut self, _x: &X) -> Res<Form> {
@@ -176,6 +221,9 @@ impl Applet for Network {
             v.push(Widget::new(id, (170, y, 180, 22), "", edit));
         }
         v.push(Widget::new(NOTE, (22, 342, w - 44, 30), "", Kind::Label));
+        let (now, saved) = ipv6_off();
+        v.push(Widget::new(NO_IPV6, (22, 382, 200, 16), tr("Matikan IPv6", "Turn off IPv6"), Kind::Check { on: now || saved }));
+        v.push(Widget::new(SHOW_IPV6, (w - 118, 378, 110, 24), tr("Lihat IPv6...", "Show IPv6..."), Kind::Button));
         v.extend(buttons(w, h));
         let mut f = Form::new(v, OK);
         self.show(&mut f);
@@ -192,6 +240,14 @@ impl Applet for Network {
                 }
                 f.enable(&FIELDS, f.is_on(FIXED));
             }
+            Event::Click(SHOW_IPV6) => {
+                let read = |p| read_to_string(p).unwrap_or_default();
+                return Ok(Act::Info(match self.current(f) {
+                    _ if ipv6_off().0 => tr("IPv6 sedang dimatikan.", "IPv6 is turned off.").into(),
+                    Some(i) => info6(&i.name, &read("/proc/net/if_inet6"), &read("/proc/net/ipv6_route")),
+                    None => tr("Tidak ada adaptor jaringan.", "There is no network adapter.").into(),
+                }));
+            }
             Event::Click(OK) => return Ok(self.apply(f, true)),
             Event::Click(APPLY) => return Ok(self.apply(f, false)),
             Event::Click(CANCEL) | Event::Cancel => return Ok(Act::Close),
@@ -201,7 +257,9 @@ impl Applet for Network {
     }
 
     fn applied(&mut self, f: &mut Form) {
-        self.saved = wanted(f).ok();
+        if f.get(DHCP).on {
+            self.saved = wanted(f).ok();
+        }
         self.tick(f);
     }
 
@@ -252,8 +310,7 @@ impl Network {
         }
         let fixed = matches!(net, Some(Net::Static { .. }));
         f.set_on(if fixed { FIXED } else { DHCP }, true);
-        f.enable(&[DHCP, FIXED, OK, APPLY], editable);
-        f.enable(&[OK], true);
+        f.enable(&[DHCP, FIXED], editable);
         f.enable(&FIELDS, editable && fixed);
         f.set_text(
             NOTE,
@@ -281,16 +338,25 @@ impl Network {
 
     fn apply(&self, f: &Form, close: bool) -> Act {
         let idle = if close { Act::Close } else { Act::None };
-        let Some(i) = self.current(f).filter(|_| f.get(DHCP).on) else { return idle };
-        match wanted(f) {
-            Err(e) => Act::Error(e),
-            Ok(net) if self.saved.as_ref() == Some(&net) => idle,
-            Ok(net) => {
-                let mut args = vec!["net".into(), i.name.clone()];
-                args.extend(net.args());
-                Act::Root(Job { args, secret: None, confirm: None, done: String::new(), close })
+        let off = f.is_on(NO_IPV6);
+        let mut args: Vec<String> = Vec::new();
+        if ipv6_off() != (off, off) {
+            args.extend(["ipv6".into(), if off { "off" } else { "on" }.into()]);
+        }
+        if let Some(i) = self.current(f).filter(|_| f.get(DHCP).on) {
+            match wanted(f) {
+                Err(e) => return Act::Error(e),
+                Ok(net) if self.saved.as_ref() == Some(&net) => {}
+                Ok(net) => {
+                    args.extend(["net".into(), i.name.clone()]);
+                    args.extend(net.args());
+                }
             }
         }
+        if args.is_empty() {
+            return idle;
+        }
+        Act::Root(Job { args, secret: None, confirm: None, done: String::new(), close })
     }
 }
 
@@ -333,6 +399,22 @@ fn wanted(f: &Form) -> Result<Net, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ipv6_tables_are_read() {
+        let t = "fe80000000000000ba27ebfffe123456 02 40 20 80     eth0\n00000000000000000000000000000001 01 80 10 80       lo\n20014860000100000000000000000005 02 40 00 00     eth0\n";
+        let zero = "0".repeat(32);
+        let r = format!(
+            "{zero} 00 {zero} 00 {zero} ffffffff 00000001 00000000 00200200       lo\n\
+             20014860000100000000000000000000 40 {zero} 00 {zero} 00000100 00000001 00000000 00000001     eth0\n\
+             {zero} 00 {zero} 00 fe800000000000000000000000000001 00000400 00000002 00000000 00000003     eth0\n"
+        );
+        let a: Vec<String> = addresses6(t, "eth0").iter().map(|(a, b)| format!("{a}/{b}")).collect();
+        assert_eq!(a, ["2001:4860:1::5/64", "fe80::ba27:ebff:fe12:3456/64"]);
+        assert_eq!(gateway6(&r, "eth0"), "fe80::1".parse().ok());
+        assert_eq!(gateway6(&r, "lo"), None);
+        assert!(addresses6(t, "usb0").is_empty());
+    }
 
     #[test]
     #[cfg(target_endian = "little")]

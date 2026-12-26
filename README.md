@@ -15,7 +15,7 @@ Nama programnya `rcontrol`.
 | Ikon | Yang bisa diatur | Hak root |
 |---|---|---|
 | Layar | Warna latar, waktu layar mati, resolusi | Hanya resolusi |
-| Jaringan | Status adaptor, DHCP atau alamat IP tetap, DNS | Ya |
+| Jaringan | Status adaptor, DHCP atau alamat IP tetap, DNS, melihat dan mematikan IPv6 | Ya |
 | Suara | Perangkat keluaran, volume, bisu, nada uji, menyalakan suara bawaan Pi | Hanya menyalakan suara bawaan |
 | Printer | Pasang printer Wi-Fi/LAN atau USB, halaman uji, printer bawaan, antrean | Pasang dan hapus |
 | Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
@@ -77,6 +77,7 @@ Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, `tzdata`, `setxkbmap`, `
 | `~/.config/rcontrol/settings.conf` | Waktu layar mati, latar, volume, papan ketik, dan mouse |
 | `~/.asoundrc` | Blok `rcontrol sound`: perangkat suara utama |
 | `/etc/network/interfaces` | Bagian IPv4 adaptor yang dipilih. Versi pertama disimpan di `interfaces.sebelum-rcontrol` |
+| `/etc/modprobe.d/ruztpi-ipv6.conf` | Hanya ada selama IPv6 dimatikan |
 | `/etc/resolv.conf` | Server DNS, bila alamat IP ditentukan sendiri |
 | `/boot/usercfg.txt` | Blok `rcontrol display` dan `rcontrol audio` |
 | `/etc/passwd`, `/etc/group`, `/etc/shadow` | Akun, lewat `adduser`, `deluser`, `addgroup`, `delgroup`, `chpasswd` |
