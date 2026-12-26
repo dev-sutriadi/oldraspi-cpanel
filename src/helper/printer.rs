@@ -125,6 +125,11 @@ fn find(address: Option<Ipv4Addr>) -> Result<Found, String> {
             return Ok(f);
         }
     }
+    // Not every printer answers a broadcast; ask each address when there is only one printer.
+    let near = crate::scan::search();
+    if let [only] = &near[..] {
+        return find(Some(only.ip));
+    }
     Err(tr(
         "Printer tidak ditemukan. Nyalakan printernya, pastikan satu jaringan (atau colok USB), lalu coba lagi. Bisa juga isi alamat IP printer.",
         "No printer was found. Turn it on, make sure it is on the same network (or plug in USB) and try again, or enter its IP address.",

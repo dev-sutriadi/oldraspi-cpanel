@@ -55,8 +55,10 @@ Semua bisa dipakai dengan keyboard: Tab, panah, Spasi, Enter, dan Esc. Bahasanya
 
 ### Printer
 
-Tombol **Cari dan pasang** di bagian Printer memasang CUPS dan driver Epson ESC/P-R saat pertama dipakai, mencari
-printer lewat USB lalu jaringan, dan menjadikannya printer bawaan dengan kertas A4. Printer merek lain dipasang tanpa
+**Cari printer** di bagian Printer memindai jaringan lokal dan menampilkan alamat IP yang punya port cetak, tanpa
+perlu kata sandi. Nama model muncul setelah CUPS terpasang. Pilih satu lalu klik **Pasang**; untuk printer USB, biarkan
+alamat IP kosong. **Pasang** memasang CUPS dan driver Epson ESC/P-R saat pertama dipakai, dan menjadikan printer itu
+bawaan dengan kertas A4. Printer merek lain dipasang tanpa
 driver bila mendukung IPP Everywhere. Driver Epson perlu paket `epson-inkjet-printer-escpr` dari apkrepo; yang dari
 Alpine 3.25 menghasilkan halaman kosong dengan CUPS 2.4.21.
 

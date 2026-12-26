@@ -3,11 +3,13 @@
 use crate::helper::printer::{installed, queue_ok};
 use crate::icons::Icon;
 use crate::panel::*;
+use crate::scan;
 use crate::settings::tr;
 use crate::ui::{Event, Form, Id, Kind, Widget};
 use crate::x::{Res, X};
 use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
 
 const LIST: Id = 1;
 const INFO: Id = 2;
@@ -17,6 +19,9 @@ const REMOVE: Id = 5;
 const FLUSH: Id = 6;
 const ADDR: Id = 7;
 const SETUP: Id = 8;
+const SCAN: Id = 9;
+const FOUND: Id = 10;
+const NOTE: Id = 11;
 const TEST_PAGE: &str = "/usr/share/cups/data/default-testpage.pdf";
 
 struct Queue {
@@ -28,6 +33,9 @@ struct Queue {
 pub struct Printer {
     queues: Vec<Queue>,
     default: String,
+    /// The running network search.
+    search: Option<JoinHandle<Vec<scan::Printer>>>,
+    found: Vec<scan::Printer>,
 }
 
 /// Run a CUPS tool as this user; the first line of its complaint on failure.
@@ -69,6 +77,11 @@ fn connection(uri: &str) -> String {
     }
 }
 
+fn found_row(p: &scan::Printer) -> String {
+    let model = if p.model.is_empty() { tr("Printer", "Printer") } else { &p.model };
+    format!("{}  -  {model}", p.ip)
+}
+
 impl Applet for Printer {
     fn icon(&self) -> Icon {
         Icon::Printer
@@ -79,33 +92,56 @@ impl Applet for Printer {
     }
 
     fn size(&self) -> (i32, i32) {
-        (400, 370)
+        (400, 382)
     }
 
     fn form(&mut self, _x: &X) -> Res<Form> {
         let (w, h) = self.size();
         let button = |id, x, y, bw, text| Widget::new(id, (x, y, bw, 24), text, Kind::Button);
+        let list = |id, y| Widget::new(id, (20, y, w - 40, 52), "", Kind::List { items: Vec::new(), sel: 0, top: 0 });
         let v = vec![
-            group((8, 6, w - 16, 196), tr("Printer terpasang", "Installed printers")),
-            Widget::new(LIST, (20, 26, w - 40, 68), "", Kind::List { items: Vec::new(), sel: 0, top: 0 }),
-            Widget::new(INFO, (22, 102, w - 44, 32), "", Kind::Label),
-            button(TEST, 22, 138, 170, tr("Cetak halaman uji", "Print test page")),
-            button(DEFAULT, 208, 138, 170, tr("Jadikan bawaan", "Make default")),
-            button(FLUSH, 22, 168, 170, tr("Batalkan antrean", "Cancel print jobs")),
-            button(REMOVE, 208, 168, 170, tr("Hapus printer", "Remove printer")),
-            group((8, 208, w - 16, 120), tr("Tambah printer", "Add a printer")),
-            label((22, 228, w - 44, 32), tr(
-                "Nyalakan printer di jaringan yang sama atau colok USB.\nAlamat IP hanya perlu bila tidak ketemu sendiri.",
-                "Turn the printer on in the same network, or plug in USB.\nThe IP address is only needed if it is not found.",
-            )),
-            label((22, 268, 120, 16), tr("Alamat IP", "IP address")),
-            Widget::new(ADDR, (146, 264, 140, 22), "", Kind::Edit { cur: 0, all: false, secret: false }),
-            button(SETUP, 22, 294, 170, tr("Cari dan pasang", "Find and set up")),
+            group((8, 6, w - 16, 170), tr("Printer terpasang", "Installed printers")),
+            list(LIST, 24),
+            Widget::new(INFO, (22, 80, w - 44, 32), "", Kind::Label),
+            button(TEST, 22, 114, 170, tr("Cetak halaman uji", "Print test page")),
+            button(DEFAULT, 208, 114, 170, tr("Jadikan bawaan", "Make default")),
+            button(FLUSH, 22, 144, 170, tr("Batalkan antrean", "Cancel print jobs")),
+            button(REMOVE, 208, 144, 170, tr("Hapus printer", "Remove printer")),
+            group((8, 182, w - 16, 160), tr("Tambah printer", "Add a printer")),
+            button(SCAN, 22, 200, 170, tr("Cari printer", "Search for printers")),
+            Widget::new(NOTE, (202, 204, w - 220, 16), tr("Nyalakan printernya.", "Turn the printer on."), Kind::Label),
+            list(FOUND, 230),
+            label((22, 290, 80, 16), tr("Alamat IP", "IP address")),
+            Widget::new(ADDR, (102, 286, 132, 22), "", Kind::Edit { cur: 0, all: false, secret: false }),
+            button(SETUP, 244, 285, 134, tr("Pasang", "Set up")),
+            label((22, 318, w - 44, 16), tr("Printer USB: biarkan alamat IP kosong.", "USB printer: leave the IP address empty.")),
             button(CANCEL, w - 86, h - 34, 76, tr("Tutup", "Close")),
         ];
         let mut f = Form::new(v, SETUP);
         self.refresh(&mut f);
+        self.show_found(&mut f);
         Ok(f)
+    }
+
+    fn live(&self) -> bool {
+        self.search.is_some()
+    }
+
+    fn tick(&mut self, f: &mut Form) {
+        if !self.search.as_ref().is_some_and(JoinHandle::is_finished) {
+            return;
+        }
+        self.found = self.search.take().and_then(|s| s.join().ok()).unwrap_or_default();
+        self.show_found(f);
+        f.enable(&[SCAN], true);
+        if let Some(first) = self.found.first() {
+            f.set_text(ADDR, &first.ip.to_string());
+        }
+        let note = match self.found.len() {
+            0 => tr("Tidak ketemu.", "None found.").to_string(),
+            n => format!("{n} {}", tr("ketemu, pilih lalu Pasang.", "found. Pick, then Set up.")),
+        };
+        f.set_text(NOTE, &note);
     }
 
     fn event(&mut self, _x: &X, f: &mut Form, ev: Event) -> Res<Act> {
@@ -113,6 +149,20 @@ impl Applet for Printer {
         let act = match (ev, name) {
             (Event::Change(LIST), _) => Act::None,
             (Event::Click(SETUP), _) => return Ok(self.setup(f)),
+            (Event::Click(SCAN), _) => {
+                if self.search.is_none() {
+                    self.search = std::thread::Builder::new().spawn(scan::search).ok();
+                    f.enable(&[SCAN], self.search.is_none());
+                    f.set_text(NOTE, tr("Mencari, tunggu...", "Searching, please wait..."));
+                }
+                return Ok(Act::None);
+            }
+            (Event::Change(FOUND), _) => {
+                if let Some(p) = self.found.get(f.selected(FOUND)) {
+                    f.set_text(ADDR, &p.ip.to_string());
+                }
+                return Ok(Act::None);
+            }
             (Event::Click(TEST), Some(n)) => match tool("lp", &["-d", &n, TEST_PAGE]) {
                 Ok(_) => Act::Info(tr("Halaman uji dikirim ke printer.", "The test page was sent to the printer.").into()),
                 Err(e) => Act::Error(e),
@@ -164,6 +214,13 @@ impl Printer {
             .into(),
             close: false,
         })
+    }
+
+    fn show_found(&self, f: &mut Form) {
+        if let Kind::List { items, sel, top } = &mut f.get_mut(FOUND).kind {
+            *items = self.found.iter().map(found_row).collect();
+            (*sel, *top) = (0, 0);
+        }
     }
 
     /// Read the queues again, keeping the selected one.
