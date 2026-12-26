@@ -10,6 +10,7 @@ mod input;
 mod network;
 mod panel;
 mod printer;
+mod region;
 mod ruztpi;
 mod scan;
 mod settings;
@@ -38,7 +39,7 @@ use x11rb::protocol::Event;
 const HELP: &str = "\
 rcontrol - Control Panel bergaya Windows NT klasik / classic Windows NT style Control Panel
 
-Usage: rcontrol [display | network | sound | printer | users | datetime | input | system | boot]
+Usage: rcontrol [display | network | sound | printer | users | datetime | region | input | system | boot]
        rcontrol welcome [USER [PASSWORD]]
                              first start: name, password, time zone (run as root);
                              PASSWORD is the default one, which may then be kept

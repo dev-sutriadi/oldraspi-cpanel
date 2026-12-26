@@ -11,6 +11,7 @@ pub enum Icon {
     Printer,
     Users,
     Clock,
+    Region,
     Keyboard,
     System,
     Boot,
@@ -97,6 +98,17 @@ impl Icon {
                 c.fill(Rect::new(x + 16, y + 15, 8, 2), DARK);
                 for (px, py) in [(15, 4), (26, 15), (15, 26), (4, 15)] {
                     c.fill(Rect::new(x + px, y + py, 2, 2), NAVY);
+                }
+            }
+            Icon::Region => {
+                // A globe: sea, a little land, and the lines of the map.
+                disc(c, x + 16, y + 16, 15, DARK);
+                disc(c, x + 16, y + 16, 13, 0x3070c0);
+                for (px, py, w, h) in [(7, 8, 8, 5), (10, 13, 6, 3), (18, 17, 8, 4), (20, 21, 4, 4)] {
+                    c.fill(Rect::new(x + px, y + py, w, h), 0x40a040);
+                }
+                for (px, py, w, h) in [(3, 16, 27, 1), (16, 3, 1, 27), (7, 9, 19, 1), (7, 23, 19, 1)] {
+                    c.fill(Rect::new(x + px, y + py, w, h), LIGHT);
                 }
             }
             Icon::Keyboard => {
@@ -254,7 +266,7 @@ mod tests {
     #[test]
     fn icons_stay_inside_their_square() {
         use Icon::*;
-        for i in [Panel, Display, Network, Sound, Printer, Users, Clock, Keyboard, System, Boot, Programs, Disk, Key, Info, Warning] {
+        for i in [Panel, Display, Network, Sound, Printer, Users, Clock, Region, Keyboard, System, Boot, Programs, Disk, Key, Info, Warning] {
             let mut c = Canvas::new(48, 48);
             i.draw(&mut c, 8, 8);
             let square = Rect::new(8, 8, 32, 32);

@@ -20,6 +20,7 @@ Nama programnya `rcontrol`.
 | Printer | Pasang printer Wi-Fi/LAN atau USB, halaman uji, printer bawaan, antrean | Pasang dan hapus |
 | Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
 | Waktu | Zona waktu, sinkronisasi otomatis (chrony), atau atur jam sendiri | Ya |
+| Regional | Format angka, mata uang, tanggal, dan jam per wilayah | Tidak |
 | Mouse/Keyboard | Tata letak, pengulangan tombol, kecepatan mouse, tangan kiri | Tidak |
 | Boot | Memori grafis (`gpu_mem`), driver video (firmware atau KMS), overclock Pi 1, bingkai overscan | Ya |
 | Programs | Membuka APK Manager (`rapk`): pasang dan hapus aplikasi | Diurus APK Manager |
@@ -47,7 +48,7 @@ Programnya keluar 0 hanya bila setelan sudah diterapkan, lalu menulis `/etc/rcon
 
 ```sh
 rcontrol                              # jendela ikon
-rcontrol display | network | sound | printer | users | datetime | input | system | boot   # satu bagian
+rcontrol display | network | sound | printer | users | datetime | region | input | system | boot   # satu bagian
 rcontrol --restore                    # terapkan lagi setelan tersimpan, dijalankan saat login
 ```
 
@@ -76,6 +77,7 @@ Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, `tzdata`, `setxkbmap`, `
 | `~/.icewm/prefoverride` | Baris `DesktopBackgroundColor` |
 | `~/.icewm/startup` | Baris `rcontrol --restore &` |
 | `~/.config/rcontrol/settings.conf` | Waktu layar mati, latar, volume, papan ketik, dan mouse |
+| `~/.config/ruztpi/region.conf` | Format regional, dibaca aplikasi Ruztpi |
 | `~/.asoundrc` | Blok `rcontrol sound`: perangkat suara utama |
 | `/etc/network/interfaces` | Bagian IPv4 adaptor yang dipilih. Versi pertama disimpan di `interfaces.sebelum-rcontrol` |
 | `/etc/modprobe.d/ruztpi-ipv6.conf` | Hanya ada selama IPv6 dimatikan |
