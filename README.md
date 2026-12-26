@@ -21,6 +21,7 @@ Nama programnya `rcontrol`.
 | Pengguna | Kata sandi, tambah dan hapus akun, hak administrator, masuk otomatis | Ya, kecuali kata sandi sendiri |
 | Waktu | Zona waktu, sinkronisasi otomatis (chrony), atau atur jam sendiri | Ya |
 | Mouse/Keyboard | Tata letak, pengulangan tombol, kecepatan mouse, tangan kiri | Tidak |
+| Boot | Memori grafis (`gpu_mem`), driver video (firmware atau KMS), overclock Pi 1, bingkai overscan | Ya |
 | Programs | Membuka APK Manager (`rapk`): pasang dan hapus aplikasi | Diurus APK Manager |
 | Disk | Membuka Ruztpi Disk (`rdisk`): kartu SD, USB, partisi | Diurus Ruztpi Disk |
 | Sistem | Info komputer, versi, memori, penyimpanan, nama komputer, SSH | Ya |
@@ -46,7 +47,7 @@ Programnya keluar 0 hanya bila setelan sudah diterapkan, lalu menulis `/etc/rcon
 
 ```sh
 rcontrol                              # jendela ikon
-rcontrol display | network | sound | printer | users | datetime | input | system   # satu bagian
+rcontrol display | network | sound | printer | users | datetime | input | system | boot   # satu bagian
 rcontrol --restore                    # terapkan lagi setelan tersimpan, dijalankan saat login
 ```
 
@@ -79,7 +80,8 @@ Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, `tzdata`, `setxkbmap`, `
 | `/etc/network/interfaces` | Bagian IPv4 adaptor yang dipilih. Versi pertama disimpan di `interfaces.sebelum-rcontrol` |
 | `/etc/modprobe.d/ruztpi-ipv6.conf` | Hanya ada selama IPv6 dimatikan |
 | `/etc/resolv.conf` | Server DNS, bila alamat IP ditentukan sendiri |
-| `/boot/usercfg.txt` | Blok `rcontrol display` dan `rcontrol audio` |
+| `/boot/usercfg.txt` | Blok `rcontrol display`, `rcontrol audio`, dan `rcontrol boot`. Baris lama untuk setelan yang diubah diberi awalan `#rcontrol#` |
+| `/boot/usercfg.txt.bak`, `.sebelum-rcontrol` | Isi sebelum perubahan terakhir, dan sebelum perubahan pertama |
 | `/etc/passwd`, `/etc/group`, `/etc/shadow` | Akun, lewat `adduser`, `deluser`, `addgroup`, `delgroup`, `chpasswd` |
 | `/usr/local/bin/autologin` | Akun yang masuk otomatis |
 | `/etc/localtime`, `/etc/timezone` | Zona waktu |
@@ -90,6 +92,10 @@ Bila setelan jaringan baru gagal diterapkan, berkas lama dikembalikan.
 
 **Layar kosong setelah mengganti resolusi?** Buka kartu SD di komputer lain dan hapus blok `rcontrol display` di
 `usercfg.txt`.
+
+**Pi tidak menyala setelah mengubah setelan Boot?** Buka partisi `PI1BOOT` di komputer lain, lalu salin
+`usercfg.txt.bak` menjadi `usercfg.txt`. Selama Pi masih menyala, tombol **Kembalikan setelan sebelumnya**
+melakukan hal yang sama.
 
 ## Hak root
 

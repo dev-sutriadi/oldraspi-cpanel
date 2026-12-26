@@ -1,5 +1,6 @@
 //! rcontrol: a small Control Panel in the style of classic Windows NT, for Raspberry Pi 1.
 
+mod boot;
 mod datetime;
 mod display;
 mod draw;
@@ -37,7 +38,7 @@ use x11rb::protocol::Event;
 const HELP: &str = "\
 rcontrol - Control Panel bergaya Windows NT klasik / classic Windows NT style Control Panel
 
-Usage: rcontrol [display | network | sound | printer | users | datetime | input | system]
+Usage: rcontrol [display | network | sound | printer | users | datetime | input | system | boot]
        rcontrol welcome [USER [PASSWORD]]
                              first start: name, password, time zone (run as root);
                              PASSWORD is the default one, which may then be kept

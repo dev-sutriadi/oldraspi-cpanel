@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod admin;
+pub mod boot;
 pub mod printer;
 pub use admin::{autologin_user, host_ok, people, ssh_service, user_name_ok, zone_ok, Person, AUTOLOGIN, ZONES};
 
@@ -282,7 +283,41 @@ fn set_boot(name: &str, body: &str) -> Result<(), String> {
     let path = boot_file().ok_or("/boot/config.txt not found")?;
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     let old = read_or_empty(&path).map_err(err)?;
-    write_file(&path, &set_block(&old, name, body)).map_err(err)
+    boot::write(&path, &set_block(&old, name, body)).map_err(err)
+}
+
+/// config.txt with usercfg.txt in the place where it is included.
+pub fn boot_text() -> Option<String> {
+    let text = std::fs::read_to_string(Path::new(BOOT).join("config.txt")).ok()?;
+    let user = std::fs::read_to_string(Path::new(BOOT).join("usercfg.txt")).unwrap_or_default();
+    Some(with_include(&text, &user))
+}
+
+fn with_include(main: &str, user: &str) -> String {
+    main.lines()
+        .map(|l| if words(l) == ["include", "usercfg.txt"] { format!("{user}\n") } else { format!("{l}\n") })
+        .collect()
+}
+
+fn set_boot_options(change: &boot::Change) -> Result<(), String> {
+    let path = boot_file().ok_or("/boot/config.txt not found")?;
+    if change.video == Some(boot::Video::Kms) && !Path::new(BOOT).join("overlays/vc4-kms-v3d.dtbo").exists() {
+        return Err("/boot/overlays/vc4-kms-v3d.dtbo not found".into());
+    }
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let old = read_or_empty(&path).map_err(err)?;
+    let new = boot::edit(&old, change);
+    // A line in config.txt itself may still win; say so instead of claiming success.
+    let main = std::fs::read_to_string(Path::new(BOOT).join("config.txt")).map_err(err)?;
+    let after = boot::read(&if path.ends_with("usercfg.txt") { with_include(&main, &new) } else { new.clone() });
+    let kept = change.gpu_mem.is_none_or(|v| v == after.gpu_mem)
+        && change.video.is_none_or(|v| v == after.video)
+        && change.clock.is_none_or(|v| v == after.clock)
+        && change.overscan.is_none_or(|v| v == after.overscan);
+    if !kept {
+        return Err("config.txt has its own line for this setting; change it there".into());
+    }
+    boot::write(&path, &new).map_err(err)
 }
 
 fn dispatch(a: &[String]) -> Result<(), String> {
@@ -306,6 +341,11 @@ fn dispatch(a: &[String]) -> Result<(), String> {
             let m = MODES.iter().find(|m| m.2.to_string() == mode).ok_or("unknown screen mode")?;
             // [all] ends any model-specific section above the block.
             set_boot("display", &format!("[all]\n# {}x{}\nhdmi_force_hotplug=1\nhdmi_group=2\nhdmi_mode={}", m.0, m.1, m.2))
+        }
+        ["boot", ref items @ ..] => set_boot_options(&boot::Change::parse(items).ok_or("bad boot settings")?),
+        ["boot-undo"] => {
+            let path = boot_file().ok_or("/boot/config.txt not found")?;
+            boot::undo(&path).map_err(|e| format!("{}: {e}", path.display()))
         }
         ["audio", "on"] => set_boot("audio", "[all]\ndtparam=audio=on"),
         _ => printer::dispatch(&s).unwrap_or_else(|| admin::dispatch(&s)),
