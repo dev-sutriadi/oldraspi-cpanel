@@ -10,6 +10,7 @@ mod network;
 mod panel;
 mod printer;
 mod ruztpi;
+mod scan;
 mod settings;
 mod sound;
 mod system;

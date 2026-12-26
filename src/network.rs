@@ -38,7 +38,7 @@ pub struct Network {
 }
 
 /// IPv4 address and netmask of every interface.
-fn addresses() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
+pub fn addresses() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
     let mut out = Vec::new();
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: getifaddrs returns a linked list that stays valid until freeifaddrs; addresses are
