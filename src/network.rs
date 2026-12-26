@@ -1,6 +1,6 @@
 //! Network: adapter status and IPv4 settings.
 
-use crate::helper::{iface_ok, read_net, Net, INTERFACES};
+use crate::helper::{iface_ok, ipv6_off, read_net, Net, INTERFACES};
 use crate::icons::Icon;
 use crate::panel::*;
 use crate::settings::tr;
@@ -20,6 +20,7 @@ const GATEWAY: Id = 7;
 const DNS1: Id = 8;
 const DNS2: Id = 9;
 const NOTE: Id = 10;
+const NO_IPV6: Id = 11;
 const FIELDS: [Id; 5] = [ADDR, MASK, GATEWAY, DNS1, DNS2];
 
 struct Iface {
@@ -145,7 +146,7 @@ impl Applet for Network {
     }
 
     fn size(&self) -> (i32, i32) {
-        (380, 420)
+        (380, 444)
     }
 
     fn form(&mut self, _x: &X) -> Res<Form> {
@@ -176,6 +177,8 @@ impl Applet for Network {
             v.push(Widget::new(id, (170, y, 180, 22), "", edit));
         }
         v.push(Widget::new(NOTE, (22, 342, w - 44, 30), "", Kind::Label));
+        let (now, saved) = ipv6_off();
+        v.push(Widget::new(NO_IPV6, (22, 382, w - 44, 16), tr("Matikan IPv6", "Turn off IPv6"), Kind::Check { on: now || saved }));
         v.extend(buttons(w, h));
         let mut f = Form::new(v, OK);
         self.show(&mut f);
@@ -201,7 +204,9 @@ impl Applet for Network {
     }
 
     fn applied(&mut self, f: &mut Form) {
-        self.saved = wanted(f).ok();
+        if f.get(DHCP).on {
+            self.saved = wanted(f).ok();
+        }
         self.tick(f);
     }
 
@@ -252,8 +257,7 @@ impl Network {
         }
         let fixed = matches!(net, Some(Net::Static { .. }));
         f.set_on(if fixed { FIXED } else { DHCP }, true);
-        f.enable(&[DHCP, FIXED, OK, APPLY], editable);
-        f.enable(&[OK], true);
+        f.enable(&[DHCP, FIXED], editable);
         f.enable(&FIELDS, editable && fixed);
         f.set_text(
             NOTE,
@@ -281,16 +285,25 @@ impl Network {
 
     fn apply(&self, f: &Form, close: bool) -> Act {
         let idle = if close { Act::Close } else { Act::None };
-        let Some(i) = self.current(f).filter(|_| f.get(DHCP).on) else { return idle };
-        match wanted(f) {
-            Err(e) => Act::Error(e),
-            Ok(net) if self.saved.as_ref() == Some(&net) => idle,
-            Ok(net) => {
-                let mut args = vec!["net".into(), i.name.clone()];
-                args.extend(net.args());
-                Act::Root(Job { args, secret: None, confirm: None, done: String::new(), close })
+        let off = f.is_on(NO_IPV6);
+        let mut args: Vec<String> = Vec::new();
+        if ipv6_off() != (off, off) {
+            args.extend(["ipv6".into(), if off { "off" } else { "on" }.into()]);
+        }
+        if let Some(i) = self.current(f).filter(|_| f.get(DHCP).on) {
+            match wanted(f) {
+                Err(e) => return Act::Error(e),
+                Ok(net) if self.saved.as_ref() == Some(&net) => {}
+                Ok(net) => {
+                    args.extend(["net".into(), i.name.clone()]);
+                    args.extend(net.args());
+                }
             }
         }
+        if args.is_empty() {
+            return idle;
+        }
+        Act::Root(Job { args, secret: None, confirm: None, done: String::new(), close })
     }
 }
 

@@ -15,6 +15,9 @@ pub use admin::{autologin_user, host_ok, people, ssh_service, user_name_ok, zone
 /// Exit status of a request that failed after sudo accepted the password.
 pub const FAILED: i32 = 3;
 pub const INTERFACES: &str = "/etc/network/interfaces";
+/// Read when the ipv6 module loads, so it holds for adapters that are plugged in later too.
+const IPV6_CONF: &str = "/etc/modprobe.d/ruztpi-ipv6.conf";
+const IPV6_OFF: &str = "options ipv6 disable_ipv6=1";
 const BOOT: &str = "/boot";
 
 /// Screen modes of the Pi firmware (hdmi_group=2), common monitor sizes only.
@@ -237,6 +240,36 @@ fn set_net(iface: &str, net: &Net) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether IPv6 is off now and stays off after a restart, as (now, saved).
+pub fn ipv6_off() -> (bool, bool) {
+    let is = |path: &str, line: &str| std::fs::read_to_string(path).is_ok_and(|t| t.lines().any(|l| l.trim() == line));
+    let saved = is(IPV6_CONF, IPV6_OFF);
+    // Not "all": the module option leaves that at 0. Writing "all" changes "default" as well.
+    let live = "/proc/sys/net/ipv6/conf/default/disable_ipv6";
+    (if Path::new(live).exists() { is(live, "1") } else { saved }, saved)
+}
+
+fn set_ipv6(off: bool) -> Result<(), String> {
+    let conf = Path::new(IPV6_CONF);
+    let result = if off {
+        write_file(conf, &format!("# Ruztpi Control Panel, Network\n{IPV6_OFF}\n"))
+    } else {
+        match std::fs::remove_file(conf) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    };
+    result.map_err(|e| format!("{IPV6_CONF}: {e}"))?;
+    // "default" is for adapters that appear later. Without the module there is nothing to switch.
+    for which in ["default", "all"] {
+        let path = format!("/proc/sys/net/ipv6/conf/{which}/disable_ipv6");
+        if Path::new(&path).exists() {
+            std::fs::write(&path, if off { "1" } else { "0" }).map_err(|e| format!("{path}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// The boot file for our settings, or None when this is not a Raspberry Pi image.
 pub fn boot_file() -> Option<PathBuf> {
     let main = Path::new(BOOT).join("config.txt");
@@ -259,6 +292,14 @@ fn dispatch(a: &[String]) -> Result<(), String> {
             let net = Net::parse(&a[2..]).ok_or("bad network settings")?;
             net.check().map_err(|e| format!("invalid {e}"))?;
             set_net(iface, &net)
+        }
+        // Both settings of the network window in one request.
+        ["ipv6", v @ ("on" | "off"), ..] if a.len() == 2 || a[2] == "net" => {
+            set_ipv6(v == "off")?;
+            if a.len() > 2 {
+                dispatch(&a[2..])?;
+            }
+            Ok(())
         }
         ["display", "auto"] => set_boot("display", ""),
         ["display", mode] => {

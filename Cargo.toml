@@ -1,6 +1,6 @@
 [package]
 name = "rcontrol"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 description = "Control Panel ringan bergaya Windows NT klasik untuk Raspberry Pi 1 (X11, render CPU)"
 license = "MIT"
