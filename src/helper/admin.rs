@@ -252,17 +252,34 @@ fn set_full_name(name: &str, full: &str) -> Result<(), String> {
     write_file(Path::new("/etc/passwd"), &out).map_err(err)
 }
 
-/// Everything the welcome window asks, applied in one go.
-fn welcome(name: &str, zone: &str, layout: &str, full: &str) -> Result<(), String> {
+/// Whether the account can log in with a password, from /etc/shadow.
+fn has_password(shadow: &str, name: &str) -> bool {
+    shadow.lines().any(|l| {
+        let mut f = l.split(':');
+        f.next() == Some(name) && f.next().is_some_and(|hash| hash.starts_with('$'))
+    })
+}
+
+/// Everything the welcome window asks, applied in one go. With `keep` the account keeps the
+/// password it has, so it must have one.
+fn welcome(name: &str, zone: &str, layout: &str, full: &str, keep: bool) -> Result<(), String> {
     known(name)?;
     if !full_name_ok(full) {
         return Err("the name must not contain : or ,".into());
     }
-    let password = secret()?;
+    let password = if !keep {
+        Some(secret()?)
+    } else if has_password(&std::fs::read_to_string("/etc/shadow").map_err(|e| format!("/etc/shadow: {e}"))?, name) {
+        None
+    } else {
+        return Err("the account has no password yet".into());
+    };
     set_zone(zone)?;
     set_keyboard(layout)?;
     set_full_name(name, full)?;
-    set_password(name, &password)?;
+    if let Some(p) = password {
+        set_password(name, &p)?;
+    }
     let done = Path::new(WELCOME_DONE);
     write_file(done, "").map_err(|e| format!("{WELCOME_DONE}: {e}"))
 }
@@ -331,7 +348,8 @@ pub fn dispatch(a: &[&str]) -> Result<(), String> {
                 _ => Err("no SSH server is installed".into()),
             }
         }
-        ["welcome", name, zone, layout, full] => welcome(name, zone, layout, full),
+        ["welcome", name, zone, layout, full] => welcome(name, zone, layout, full, false),
+        ["welcome-keep", name, zone, layout, full] => welcome(name, zone, layout, full, true),
         _ => Err("bad request".into()),
     }
 }
@@ -373,6 +391,15 @@ mod tests {
         assert!(time_ok("2026-12-24 21:05") && !time_ok("2026-12-24 9:05") && !time_ok("now"));
         assert!(zone_ok("Asia/Makassar", "# x\nID\t-05+119\tAsia/Makassar\t x\n"));
         assert!(!zone_ok("../etc/shadow", "ID\t-05+119\tAsia/Makassar\n"));
+    }
+
+    #[test]
+    fn locked_accounts_have_no_password() {
+        let shadow = "root:*::0:::::\npi:$6$salt$hash:20000:0:99999:7:::\nani:!:20000:0:99999:7:::\nbudi::20000::::::\n";
+        assert!(has_password(shadow, "pi"));
+        for name in ["root", "ani", "budi", "p", "none"] {
+            assert!(!has_password(shadow, name), "{name}");
+        }
     }
 
     #[test]

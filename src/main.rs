@@ -37,7 +37,9 @@ const HELP: &str = "\
 rcontrol - Control Panel bergaya Windows NT klasik / classic Windows NT style Control Panel
 
 Usage: rcontrol [display | network | sound | printer | users | datetime | input | system]
-       rcontrol welcome [USER]   first start: name, password, time zone (run as root)
+       rcontrol welcome [USER [PASSWORD]]
+                             first start: name, password, time zone (run as root);
+                             PASSWORD is the default one, which may then be kept
        rcontrol --restore    apply this user's saved settings (run at login)
        rcontrol --help | --version";
 
@@ -119,7 +121,7 @@ fn main() {
             return;
         }
         Some("welcome") => {
-            if let Err(e) = welcome::run(args.get(1).map_or("pi", String::as_str)) {
+            if let Err(e) = welcome::run(args.get(1).map_or("pi", String::as_str), args.get(2).map(String::as_str)) {
                 eprintln!("rcontrol: {e}");
                 std::process::exit(1);
             }

@@ -127,8 +127,8 @@ impl Applet for System {
                 args: vec!["system".into(), "-".into(), "install".into()],
                 secret: None,
                 confirm: Some(tr(
-                    "Siapa pun di jaringan yang tahu kata sandi Anda bisa masuk. Pastikan kata sandinya kuat. Perlu internet. Lanjutkan?",
-                    "Anyone on the network who knows your password can log in, so make it a strong one. This needs internet. Continue?",
+                    "Siapa pun di jaringan yang tahu kata sandi Anda bisa masuk. Ganti dulu bila masih kata sandi bawaan. Perlu internet. Lanjutkan?",
+                    "Anyone on the network who knows your password can log in, so change it first if it is still the default one. This needs internet. Continue?",
                 ).into()),
                 done: tr("SSH sudah terpasang dan menyala.", "SSH is installed and running.").into(),
                 close: true,
@@ -167,7 +167,13 @@ impl System {
         Act::Root(Job {
             args: vec!["system".into(), host.into(), ssh.into()],
             secret: None,
-            confirm: None,
+            confirm: (ssh == "on").then(|| {
+                tr(
+                    "Siapa pun di jaringan yang tahu kata sandi Anda bisa masuk. Ganti dulu bila masih kata sandi bawaan. Lanjutkan?",
+                    "Anyone on the network who knows your password can log in, so change it first if it is still the default one. Continue?",
+                )
+                .into()
+            }),
             done: String::new(),
             close,
         })
