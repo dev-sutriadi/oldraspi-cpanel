@@ -1,7 +1,7 @@
 //! Boot: graphics memory, video driver, clock speed and screen border of the Raspberry Pi.
 
 use crate::helper::boot::{self, Change, State, Video, CLOCKS, GPU_SIZES};
-use crate::helper::{boot_file, boot_text};
+use crate::helper::{boot_file, boot_text, kms_cmdline_ok};
 use crate::icons::Icon;
 use crate::panel::*;
 use crate::settings::tr;
@@ -71,7 +71,10 @@ impl Boot {
         let Some(s) = &self.state else { return Change::default() };
         Change {
             gpu_mem: Self::chosen(f, GPU, GPU_SIZES.len()).map(|i| GPU_SIZES[i]).filter(|&m| m != s.gpu_mem),
-            video: Self::chosen(f, VIDEO, 2).map(|i| videos()[i].0).filter(|&v| v != s.video),
+            // KMS chosen by an older version, or by hand, may still lack its cmdline.txt word.
+            video: Self::chosen(f, VIDEO, 2)
+                .map(|i| videos()[i].0)
+                .filter(|&v| v != s.video || (v == Video::Kms && !kms_cmdline_ok())),
             clock: Self::chosen(f, CLOCK, clocks().len()).map(|i| clocks()[i]).filter(|&c| c != s.clock),
             overscan: Some(f.is_on(BORDER)).filter(|&o| o != s.overscan),
         }

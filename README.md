@@ -83,6 +83,7 @@ Yang dibutuhkan di Alpine: `font-dejavu`, `alsa-utils`, `tzdata`, `setxkbmap`, `
 | `/etc/modprobe.d/ruztpi-ipv6.conf` | Hanya ada selama IPv6 dimatikan |
 | `/etc/resolv.conf` | Server DNS, bila alamat IP ditentukan sendiri |
 | `/boot/usercfg.txt` | Blok `rcontrol display`, `rcontrol audio`, dan `rcontrol boot`. Baris lama untuk setelan yang diubah diberi awalan `#rcontrol#` |
+| `/boot/cmdline.txt` | `snd_bcm2835.enable_hdmi=0` selama driver video KMS; isi sebelumnya di `cmdline.txt.bak` |
 | `/boot/usercfg.txt.bak`, `.sebelum-rcontrol` | Isi sebelum perubahan terakhir, dan sebelum perubahan pertama |
 | `/etc/passwd`, `/etc/group`, `/etc/shadow` | Akun, lewat `adduser`, `deluser`, `addgroup`, `delgroup`, `chpasswd` |
 | `/usr/local/bin/autologin` | Akun yang masuk otomatis |

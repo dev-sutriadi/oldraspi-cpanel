@@ -11,6 +11,9 @@ pub const CLOCKS: [(u16, u16, u16, u8); 2] = [(800, 250, 400, 0), (900, 250, 450
 /// In front of a line that a newer choice replaced.
 const OFF: &str = "#rcontrol# ";
 const BLOCK: &str = "boot";
+/// With KMS the HDMI sound belongs to vc4; the firmware's own HDMI sound beside it has made a Pi 1
+/// switch off while playing.
+const HDMI_SOUND: &str = "snd_bcm2835.enable_hdmi=";
 const CLOCK_KEYS: [&str; 4] = ["arm_freq", "core_freq", "sdram_freq", "over_voltage"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -157,6 +160,36 @@ pub fn edit(text: &str, c: &Change) -> String {
     set_block(&out, BLOCK, if body == "[all]\n" { "" } else { &body })
 }
 
+fn first_line(cmdline: &str) -> &str {
+    cmdline.lines().next().unwrap_or_default()
+}
+
+/// Whether the kernel command line keeps the firmware driver off HDMI sound.
+pub fn hdmi_sound_off(cmdline: &str) -> bool {
+    first_line(cmdline).split_whitespace().any(|w| w.strip_prefix(HDMI_SOUND) == Some("0"))
+}
+
+/// cmdline.txt for the video driver. The kernel reads one line of words separated by spaces.
+pub fn edit_cmdline(text: &str, video: Video) -> String {
+    let kms = video == Video::Kms;
+    if kms == hdmi_sound_off(text) && (kms || !first_line(text).contains(HDMI_SOUND)) {
+        return text.to_string();
+    }
+    // A parameter typed without the space in front of it gets one.
+    let line = first_line(text).replace(HDMI_SOUND, &format!(" {HDMI_SOUND}"));
+    let mut words: Vec<&str> = line.split_whitespace().filter(|w| !w.starts_with(HDMI_SOUND)).collect();
+    let off = format!("{HDMI_SOUND}0");
+    if kms {
+        words.push(&off);
+    }
+    let mut out = words.join(" ") + "\n";
+    for l in text.lines().skip(1) {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
 fn sibling(path: &Path, ext: &str) -> PathBuf {
     let mut s = path.as_os_str().to_os_string();
     s.push(ext);
@@ -221,6 +254,21 @@ mod tests {
         let c = edit(&b, &Change { video: Some(Video::Firmware), clock: Some(0), ..Change::default() });
         assert_eq!(read(&c), State { gpu_mem: 64, video: Video::Firmware, clock: 0, overscan: false });
         assert!(!c.contains("arm_freq") && !c.contains("dtoverlay"), "{c}");
+    }
+
+    #[test]
+    fn kms_turns_the_firmware_hdmi_sound_off() {
+        let plain = "root=LABEL=pi1root rootwait quiet\n";
+        let kms = "root=LABEL=pi1root rootwait quiet snd_bcm2835.enable_hdmi=0\n";
+        assert_eq!(edit_cmdline(plain, Video::Kms), kms);
+        // Never twice, and gone again with the firmware driver.
+        assert_eq!(edit_cmdline(kms, Video::Kms), kms);
+        assert_eq!(edit_cmdline(kms, Video::Firmware), plain);
+        assert_eq!(edit_cmdline(plain, Video::Firmware), plain);
+        let glued = "root=LABEL=pi1root rootwait quietsnd_bcm2835.enable_hdmi=0";
+        assert_eq!(edit_cmdline(glued, Video::Kms), kms);
+        assert_eq!(edit_cmdline("a snd_bcm2835.enable_hdmi=1 b\n", Video::Kms), "a b snd_bcm2835.enable_hdmi=0\n");
+        assert!(hdmi_sound_off(kms) && !hdmi_sound_off(plain));
     }
 
     #[test]
