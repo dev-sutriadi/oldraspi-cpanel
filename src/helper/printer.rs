@@ -143,6 +143,9 @@ fn install() -> Result<(), String> {
         args.extend(PACKAGES);
         run_args("apk", &args)?;
     }
+    // CUPS does not start without this group. Only the first installation of the package creates
+    // it, so a damaged /etc/group stays broken. The call fails when the group is already there.
+    let _ = run_args("addgroup", &["-S", "lpadmin"]);
     // CUPS lets members of this group, root included, change printers.
     let _ = run_args("addgroup", &["root", "lpadmin"]);
     run_args("rc-update", &["add", "cupsd", "default"])?;
