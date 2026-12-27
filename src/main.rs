@@ -279,6 +279,10 @@ impl App {
                 tick = Instant::now() + TICK;
                 if self.running.is_none() {
                     self.applet.tick(&mut self.main.form);
+                    if self.modal.is_none() {
+                        let act = self.applet.poll(&mut self.main.form);
+                        self.perform(act)?;
+                    }
                 }
             }
             self.main.form.busy = self.running.is_some();
@@ -442,7 +446,13 @@ impl App {
                 ev => self.answer(ev == ui::Event::Click(OK)),
             };
         }
-        match self.applet.event(&self.x, &mut self.main.form, ev)? {
+        let act = self.applet.event(&self.x, &mut self.main.form, ev)?;
+        self.perform(act)
+    }
+
+    /// Do what the applet asked for.
+    fn perform(&mut self, act: Act) -> Res<()> {
+        match act {
             Act::None => Ok(()),
             Act::Close => {
                 self.quit = true;

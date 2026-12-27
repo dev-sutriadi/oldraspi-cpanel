@@ -44,6 +44,10 @@ pub trait Applet {
     fn applied(&mut self, _f: &mut Form) {}
     /// Called every few seconds; windows without live information keep the default.
     fn tick(&mut self, _f: &mut Form) {}
+    /// Called like `tick` while no dialog or change is in the way, for news that needs an answer.
+    fn poll(&mut self, _f: &mut Form) -> Act {
+        Act::None
+    }
     fn live(&self) -> bool {
         false
     }

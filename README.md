@@ -96,6 +96,10 @@ Bila setelan jaringan baru gagal diterapkan, berkas lama dikembalikan.
 **Layar kosong setelah mengganti resolusi?** Buka kartu SD di komputer lain dan hapus blok `rcontrol display` di
 `usercfg.txt`.
 
+Jendela Boot juga bisa membuka `usercfg.txt`, `config.txt`, atau `cmdline.txt` di Ruztpi Text Editor (`rpad`).
+Yang diedit adalah salinannya; setelah disimpan dan editor ditutup, `rcontrol` meminta konfirmasi lalu menyimpannya
+ke `/boot`, dengan isi lama di berkas `.bak`. `cmdline.txt` ditolak bila bukan satu baris berisi `root=`.
+
 **Pi tidak menyala setelah mengubah setelan Boot?** Buka partisi `PI1BOOT` di komputer lain, lalu salin
 `usercfg.txt.bak` menjadi `usercfg.txt`. Selama Pi masih menyala, tombol **Kembalikan setelan sebelumnya**
 melakukan hal yang sama.
