@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 pub const GPU_SIZES: [u16; 6] = [32, 48, 64, 96, 128, 192];
 /// Clock speeds offered, as (arm_freq, core_freq, sdram_freq, over_voltage).
 pub const CLOCKS: [(u16, u16, u16, u8); 2] = [(800, 250, 400, 0), (900, 250, 450, 2)];
+/// The boot files that may be edited by hand.
+pub const FILES: [&str; 3] = ["usercfg.txt", "config.txt", "cmdline.txt"];
+/// Far more than these files ever need.
+const MAX_EDIT: usize = 16 * 1024;
 /// In front of a line that a newer choice replaced.
 const OFF: &str = "#rcontrol# ";
 const BLOCK: &str = "boot";
@@ -190,6 +194,27 @@ pub fn edit_cmdline(text: &str, video: Video) -> String {
     out
 }
 
+/// Refuse hand edits that are sure to keep the Pi from starting.
+pub fn check_edit(name: &str, text: &str) -> Result<(), &'static str> {
+    if !FILES.contains(&name) {
+        return Err("not a boot file that can be edited");
+    }
+    if text.len() > MAX_EDIT || text.contains('\0') {
+        return Err("this is not a settings file");
+    }
+    if name == "config.txt" && text.trim().is_empty() {
+        return Err("config.txt may not be empty");
+    }
+    if name == "cmdline.txt" {
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let one = lines.next().is_some() && lines.next().is_none();
+        if !one || !first_line(text).split_whitespace().any(|w| w.starts_with("root=")) {
+            return Err("cmdline.txt must be a single line, the first one, with root=");
+        }
+    }
+    Ok(())
+}
+
 fn sibling(path: &Path, ext: &str) -> PathBuf {
     let mut s = path.as_os_str().to_os_string();
     s.push(ext);
@@ -269,6 +294,18 @@ mod tests {
         assert_eq!(edit_cmdline(glued, Video::Kms), kms);
         assert_eq!(edit_cmdline("a snd_bcm2835.enable_hdmi=1 b\n", Video::Kms), "a b snd_bcm2835.enable_hdmi=0\n");
         assert!(hdmi_sound_off(kms) && !hdmi_sound_off(plain));
+    }
+
+    #[test]
+    fn hand_edits_are_checked() {
+        assert!(check_edit("usercfg.txt", "").is_ok());
+        assert!(check_edit("cmdline.txt", "root=/dev/sda2 rootwait\n").is_ok());
+        for bad in ["", "rootwait\n", "root=a\nquiet\n", "\nroot=a\n"] {
+            assert!(check_edit("cmdline.txt", bad).is_err(), "{bad:?}");
+        }
+        assert!(check_edit("config.txt", " \n").is_err());
+        assert!(check_edit("../passwd", "x").is_err());
+        assert!(check_edit("usercfg.txt", "a\0").is_err());
     }
 
     #[test]

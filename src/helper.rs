@@ -19,7 +19,7 @@ pub const INTERFACES: &str = "/etc/network/interfaces";
 /// Read when the ipv6 module loads, so it holds for adapters that are plugged in later too.
 const IPV6_CONF: &str = "/etc/modprobe.d/ruztpi-ipv6.conf";
 const IPV6_OFF: &str = "options ipv6 disable_ipv6=1";
-const BOOT: &str = "/boot";
+pub const BOOT: &str = "/boot";
 
 /// Screen modes of the Pi firmware (hdmi_group=2), common monitor sizes only.
 pub const MODES: [(u16, u16, u8); 10] = [
@@ -327,6 +327,19 @@ fn set_boot_options(change: &boot::Change) -> Result<(), String> {
     }
 }
 
+/// Save a boot file edited by hand; the new text comes on standard input.
+fn save_boot_file(name: &str) -> Result<(), String> {
+    let mut text = String::new();
+    std::io::stdin().take(64 * 1024).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    // The sender ends what it sends with one line break of its own.
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    boot::check_edit(name, &text)?;
+    let path = Path::new(BOOT).join(name);
+    boot::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 fn cmdline_path() -> PathBuf {
     Path::new(BOOT).join("cmdline.txt")
 }
@@ -379,6 +392,7 @@ fn dispatch(a: &[String]) -> Result<(), String> {
         }
         ["boot", ref items @ ..] => set_boot_options(&boot::Change::parse(items).ok_or("bad boot settings")?),
         ["boot-undo"] => undo_boot(),
+        ["boot-file", name] => save_boot_file(name),
         ["audio", "on"] => set_boot("audio", "[all]\ndtparam=audio=on"),
         _ => printer::dispatch(&s).unwrap_or_else(|| admin::dispatch(&s)),
     }
