@@ -34,7 +34,7 @@ jobs:
           cp packaging/rcontrol.desktop dist/
           cd dist && sha256sum rcontrol-armv6-musl rcontrol.desktop > SHA256SUMS
       - uses: actions/upload-artifact@v4
-        with: { name: rcontrol-armv6-musl, path: dist }
+        with: { name: rcontrol-armv6-musl, path: dist, retention-days: 1 }
   # main publishes "nightly"; a manual run publishes the given version tag.
   release:
     if: github.event_name != 'pull_request'
@@ -67,3 +67,22 @@ jobs:
           EOF
           gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" --title "rcontrol $TAG" \
             --notes-file notes.md --generate-notes
+
+  # The artifacts only hand files to the release job: delete them once the run is done.
+  # A failed run keeps them for its one day of retention, so its failed jobs can be re-run.
+  cleanup:
+    needs: [build, release]
+    if: ${{ !failure() && !cancelled() && github.event.pull_request.head.repo.fork != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Delete this run's artifacts
+        run: |
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].id')
+          for id in $ids; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
