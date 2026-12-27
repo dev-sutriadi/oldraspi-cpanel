@@ -317,7 +317,42 @@ fn set_boot_options(change: &boot::Change) -> Result<(), String> {
     if !kept {
         return Err("config.txt has its own line for this setting; change it there".into());
     }
-    boot::write(&path, &new).map_err(err)
+    let save = || boot::write(&path, &new).map_err(err);
+    // The extra word on the command line does no harm without KMS, so it goes in first and comes
+    // out last.
+    match change.video {
+        Some(video @ boot::Video::Kms) => set_cmdline(video).and_then(|()| save()),
+        Some(video) => save().and_then(|()| set_cmdline(video)),
+        None => save(),
+    }
+}
+
+fn cmdline_path() -> PathBuf {
+    Path::new(BOOT).join("cmdline.txt")
+}
+
+fn set_cmdline(video: boot::Video) -> Result<(), String> {
+    let path = cmdline_path();
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let old = std::fs::read_to_string(&path).map_err(err)?;
+    boot::write(&path, &boot::edit_cmdline(&old, video)).map_err(err)
+}
+
+/// Whether cmdline.txt already has what KMS needs; true when there is no such file to fix.
+pub fn kms_cmdline_ok() -> bool {
+    std::fs::read_to_string(cmdline_path()).map_or(true, |t| boot::hdmi_sound_off(&t))
+}
+
+fn undo_boot() -> Result<(), String> {
+    let path = boot_file().ok_or("/boot/config.txt not found")?;
+    let video = || boot_text().map(|t| boot::read(&t).video);
+    let before = video();
+    boot::undo(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // cmdline.txt follows the restored driver rather than its own backup, which may be older.
+    match video() {
+        Some(v) if Some(v) != before => set_cmdline(v),
+        _ => Ok(()),
+    }
 }
 
 fn dispatch(a: &[String]) -> Result<(), String> {
@@ -343,10 +378,7 @@ fn dispatch(a: &[String]) -> Result<(), String> {
             set_boot("display", &format!("[all]\n# {}x{}\nhdmi_force_hotplug=1\nhdmi_group=2\nhdmi_mode={}", m.0, m.1, m.2))
         }
         ["boot", ref items @ ..] => set_boot_options(&boot::Change::parse(items).ok_or("bad boot settings")?),
-        ["boot-undo"] => {
-            let path = boot_file().ok_or("/boot/config.txt not found")?;
-            boot::undo(&path).map_err(|e| format!("{}: {e}", path.display()))
-        }
+        ["boot-undo"] => undo_boot(),
         ["audio", "on"] => set_boot("audio", "[all]\ndtparam=audio=on"),
         _ => printer::dispatch(&s).unwrap_or_else(|| admin::dispatch(&s)),
     }
