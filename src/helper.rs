@@ -398,11 +398,37 @@ fn dispatch(a: &[String]) -> Result<(), String> {
     }
 }
 
+/// The busybox account tools write a new file as `<name>+` first and refuse to run while it exists.
+/// A power cut leaves it behind, and then no account or group can be changed.
+const ACCOUNT_FILES: [&str; 4] = ["passwd", "shadow", "group", "gshadow"];
+const ACCOUNT_TOOLS: [&str; 7] = ["adduser", "addgroup", "deluser", "delgroup", "passwd", "chpasswd", "vipw"];
+
+fn account_tool_running() -> bool {
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|p| {
+        std::fs::read_to_string(p.path().join("comm")).is_ok_and(|c| ACCOUNT_TOOLS.contains(&c.trim()))
+    })
+}
+
+/// Move leftovers out of the way. They are kept, with their permissions, next to the real file.
+/// The clock of a Pi may be wrong after a power cut, so their age says nothing.
+fn move_leftovers(etc: &Path) {
+    for name in ACCOUNT_FILES {
+        let left = etc.join(format!("{name}+"));
+        if left.symlink_metadata().is_ok() {
+            // If this fails, the account tool reports the file itself.
+            let _ = std::fs::rename(&left, etc.join(format!("{name}+.sisa")));
+        }
+    }
+}
+
 pub fn main(args: &[String]) -> i32 {
     // SAFETY: plain libc call.
     if unsafe { libc::geteuid() } != 0 {
         eprintln!("rcontrol: --helper needs root");
         return FAILED;
+    }
+    if !account_tool_running() {
+        move_leftovers(Path::new("/etc"));
     }
     match dispatch(args) {
         Ok(()) => 0,
@@ -454,6 +480,20 @@ mod tests {
         assert_eq!(read_net(&a, "eth1"), None);
         let cidr = "iface eth0 inet static\n address 10.0.0.2/8\n gateway 10.0.0.1\n";
         assert!(matches!(read_net(cidr, "eth0"), Some(Net::Static { mask, .. }) if mask.to_string() == "255.0.0.0"));
+    }
+
+    #[test]
+    fn leftovers_of_a_power_cut_are_moved_aside() {
+        let dir = std::env::temp_dir().join(format!("rcontrol-leftovers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["group", "group+", "shadow+"] {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        move_leftovers(&dir);
+        assert!(!dir.join("group+").exists() && !dir.join("shadow+").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("group")).unwrap(), "group");
+        assert_eq!(std::fs::read_to_string(dir.join("group+.sisa")).unwrap(), "group+");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
